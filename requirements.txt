@@ -1,0 +1,17 @@
+# Dijital Güvenlik Kamerası - Gerekli Kütüphaneler
+
+# Ağ Paket Yakalama
+scapy>=2.5.0
+
+# Web Dashboard
+streamlit>=1.30.0
+
+# Veri İşleme ve Analiz
+pandas>=2.0.0
+numpy>=1.24.0
+
+# Görselleştirme
+plotly>=5.18.0
+
+# Ek Araçlar (Opsiyonel)
+python-dateutil>=2.8.2
