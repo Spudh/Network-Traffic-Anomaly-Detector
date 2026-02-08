@@ -54,16 +54,36 @@ pip install -r requirements.txt
 
 ## 🚀 Usage
 
-### Running with Dashboard (Recommended)
+### ⚠️ IMPORTANT: Administrator Privileges Required
+
+Scapy needs **admin rights** to capture network packets!
+
+#### Option 1: Run VS Code as Administrator (EASIEST)
+1. **Right-click** on VS Code icon
+2. Select **"Run as Administrator"**
+3. Open the project folder in VS Code
+4. Open Terminal inside VS Code
+5. Run the command below:
 
 ```powershell
-# Run VS Code as Administrator!
-streamlit run dashboard.py
+python -m streamlit run dashboard.py
 ```
 
 Your browser will automatically open to `http://localhost:8501`.
 
-### Terminal Testing
+#### Option 2: Command Prompt as Administrator
+1. **Right-click** on Command Prompt/PowerShell
+2. Select **"Run as Administrator"**
+3. Navigate to project folder: `cd C:\Users\YourUsername\Desktop\Git\Network-Traffic-Anomaly-Detector`
+4. Run: `python -m streamlit run dashboard.py`
+
+#### Option 3: Direct PowerShell Command
+```powershell
+# Open PowerShell as Administrator first!
+python -m streamlit run dashboard.py
+```
+
+### Terminal Testing (Also Needs Administrator)
 
 #### Test Sniffer Module
 ```powershell
