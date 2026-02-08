@@ -1,6 +1,6 @@
 """
-MODÜL C: THE DASHBOARD (Yönetici Paneli)
-Streamlit ile görsel bir güvenlik merkezi oluşturur.
+MODULE C: THE DASHBOARD (Admin Panel)
+Creates a visual security center with Streamlit.
 """
 
 import streamlit as st
@@ -13,9 +13,9 @@ import time
 from sniffer import NetworkSniffer
 from detector import ThreatDetector
 
-# Sayfa yapılandırması
+# Page configuration
 st.set_page_config(
-    page_title="🔒 Dijital Güvenlik Kamerası",
+    page_title="🔒 Digital Security Camera",
     page_icon="🔒",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -78,7 +78,7 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# Session State başlangıcı
+# Session State initialization
 if 'sniffer' not in st.session_state:
     st.session_state.sniffer = NetworkSniffer()
     st.session_state.detector = ThreatDetector()
@@ -90,83 +90,83 @@ if 'sniffer' not in st.session_state:
 sniffer = st.session_state.sniffer
 detector = st.session_state.detector
 
-# Ana başlık
-st.markdown('<h1 class="main-header">🔒 DİJİTAL GÜVENLİK KAMERASI</h1>', unsafe_allow_html=True)
-st.markdown("### Gerçek Zamanlı Ağ Trafiği İzleme ve Tehdit Tespit Sistemi")
+# Main header
+st.markdown('<h1 class="main-header">🔒 DIGITAL SECURITY CAMERA</h1>', unsafe_allow_html=True)
+st.markdown("### Real-Time Network Traffic Monitoring and Threat Detection System")
 
-# Sidebar - Kontrol Paneli
-st.sidebar.title("⚙️ Kontrol Paneli")
+# Sidebar - Control Panel
+st.sidebar.title("⚙️ Control Panel")
 
-# Başlat/Durdur butonları
+# Start/Stop buttons
 if not st.session_state.is_running:
-    if st.sidebar.button("🚀 Snifferi Başlat", type="primary", use_container_width=True):
+    if st.sidebar.button("🚀 Start Sniffer", type="primary", use_container_width=True):
         st.session_state.is_running = True
         
-        # Arka planda sniffer'ı başlat
+        # Start sniffer in background
         def run_sniffer():
             sniffer.start_sniffing(interface=None, packet_count=0)
         
         st.session_state.sniff_thread = threading.Thread(target=run_sniffer, daemon=True)
         st.session_state.sniff_thread.start()
         
-        st.sidebar.success("✅ Sniffer başlatıldı!")
+        st.sidebar.success("✅ Sniffer started!")
         st.rerun()
 else:
-    if st.sidebar.button("⏹️ Snifferi Durdur", type="secondary", use_container_width=True):
+    if st.sidebar.button("⏹️ Stop Sniffer", type="secondary", use_container_width=True):
         sniffer.stop_sniffing()
         st.session_state.is_running = False
-        st.sidebar.warning("⏸️ Sniffer durduruldu.")
+        st.sidebar.warning("⏸️ Sniffer stopped.")
         st.rerun()
 
 st.sidebar.divider()
 
-# Ayarlar
-st.sidebar.subheader("🎚️ Ayarlar")
-auto_refresh = st.sidebar.checkbox("🔄 Otomatik Yenileme (5 sn)", value=True)
-show_raw_packets = st.sidebar.checkbox("📦 Ham Paket Verilerini Göster", value=False)
+# Settings
+st.sidebar.subheader("🎚️ Settings")
+auto_refresh = st.sidebar.checkbox("🔄 Auto Refresh (5 sec)", value=True)
+show_raw_packets = st.sidebar.checkbox("📦 Show Raw Packet Data", value=False)
 
 st.sidebar.divider()
 
-# Whitelist/Blacklist Yönetimi
-st.sidebar.subheader("🛡️ IP Yönetimi")
-ip_input = st.sidebar.text_input("IP Adresi:")
+# Whitelist/Blacklist Management
+st.sidebar.subheader("🛡️ IP Management")
+ip_input = st.sidebar.text_input("IP Address:")
 col1, col2 = st.sidebar.columns(2)
 with col1:
-    if st.button("✅ Whitelist'e Ekle", use_container_width=True):
+    if st.button("✅ Add to Whitelist", use_container_width=True):
         if ip_input:
             detector.add_to_whitelist(ip_input)
-            st.sidebar.success(f"✅ {ip_input} whitelist'e eklendi")
+            st.sidebar.success(f"✅ {ip_input} added to whitelist")
 with col2:
-    if st.button("🚫 Blacklist'e Ekle", use_container_width=True):
+    if st.button("🚫 Add to Blacklist", use_container_width=True):
         if ip_input:
-            detector.add_to_blacklist(ip_input, "Manuel engelleme")
-            st.sidebar.success(f"🚫 {ip_input} blacklist'e eklendi")
+            detector.add_to_blacklist(ip_input, "Manual blocking")
+            st.sidebar.success(f"🚫 {ip_input} added to blacklist")
 
-# Ana içerik bölgesi
+# Main content area
 if not st.session_state.is_running:
-    # Başlama ekranı
-    st.info("ℹ️ **Başlamak için soldaki 'Snifferi Başlat' butonuna tıklayın.**")
-    st.warning("⚠️ **UYARI:** Bu program yönetici (Administrator) yetkisi gerektirir!")
+    # Starting screen
+    st.info("ℹ️ **Click the 'Start Sniffer' button on the left to begin.**")
+    st.warning("⚠️ **WARNING:** This program requires administrator privilegesz!")
     
-    with st.expander("📖 Nasıl Kullanılır?"):
+    with st.expander("📖 How to Use?"):
         st.markdown("""
-        1. **VS Code'u Yönetici Olarak Çalıştırın** (Sağ tık → "Yönetici olarak çalıştır")
-        2. Terminal'de gerekli kütüphaneleri yükleyin: `pip install -r requirements.txt`
-        3. Npcap/WinPcap kurulu olduğundan emin olun (Scapy için gerekli)
-        4. Soldaki "Snifferi Başlat" butonuna tıklayın
-        5. Ağ trafiğinizi gerçek zamanlı izleyin!
+        1. **Run VS Code as Administrator** (Right-click → "Run as administrator")
+        2. Install required libraries in Terminal: `pip install -r requirements.txt`
+        3. Make sure Npcap/WinPcap is installed (Required for Scapy)
+        4. Click the "Start Sniffer" button on the left
+        5. Monitor your network traffic in real-time!
         
-        **Tespit Edilen Saldırılar:**
-        - 🚨 **SYN Flood (DDoS)**: Aşırı SYN paketi gönderimi
-        - 🔍 **Port Scanning**: Birden fazla porta ardışık bağlantı denemesi
-        - 📊 **Packet Flooding**: Anormal yüksek paket trafiği
+        **Detected Attacks:**
+        - 🚨 **SYN Flood (DDoS)**: Excessive SYN packet transmission
+        - 🔍 **Port Scanning**: Sequential connection attempts to multiple ports
+        - 📊 **Packet Flooding**: Abnormally high packet traffic
         """)
 else:
-    # İstatistikleri al
+    # Get statistics
     stats = sniffer.get_statistics()
     recent_packets = sniffer.get_recent_packets(max_count=100)
     
-    # Son paketleri analiz et
+    # Analyze recent packets
     for packet in recent_packets:
         if packet not in st.session_state.packets_history:
             threat = detector.analyze_packet(packet)
@@ -175,31 +175,31 @@ else:
             if threat:
                 st.session_state.threat_history.append(threat)
     
-    # Genel tehdit seviyesi
+    # Overall threat level
     threat_level = detector.get_threat_level()
     threat_info = detector.THREAT_LEVELS[threat_level]
     
-    # Üst metrikler
+    # Top metrics
     col1, col2, col3, col4 = st.columns(4)
     
     with col1:
         st.metric(
-            label="📦 Toplam Paket",
+            label="📦 Total Packets",
             value=f"{stats['total_packets']:,}",
             delta=f"+{len(recent_packets)}" if recent_packets else "0"
         )
     
     with col2:
         st.metric(
-            label="⚡ Paket/Saniye",
+            label="⚡ Packets/Second",
             value=f"{len(recent_packets) // 5}" if recent_packets else "0"
         )
     
     with col3:
         st.metric(
-            label="🚨 Aktif Alarm",
+            label="🚨 Active Alarms",
             value=len(detector.alerts),
-            delta="Yüksek" if len(detector.alerts) > 10 else "Normal",
+            delta="High" if len(detector.alerts) > 10 else "Normal",
             delta_color="inverse"
         )
     
@@ -211,56 +211,56 @@ else:
     
     st.divider()
     
-    # Tehdit Seviyesi Göstergesi
+    # Threat Level Indicator
     threat_class = f"threat-{threat_level.lower()}"
     st.markdown(
-        f'<div class="{threat_class}">{threat_info["emoji"]} TEHDİT SEVİYESİ: {threat_level}</div>',
+        f'<div class="{threat_class}">{threat_info["emoji"]} THREAT LEVEL: {threat_level}</div>',
         unsafe_allow_html=True
     )
     
     st.divider()
     
-    # İki sütunlu layout
+    # Two column layout
     col_left, col_right = st.columns([2, 1])
     
     with col_left:
-        # Protokol Dağılımı Pasta Grafik
-        st.subheader("📊 Protokol Dağılımı")
+        # Protocol Distribution Pie Chart
+        st.subheader("📊 Protocol Distribution")
         
         if stats['protocol_stats']:
             protocol_df = pd.DataFrame(
                 list(stats['protocol_stats'].items()),
-                columns=['Protokol', 'Sayı']
+                columns=['Protocol', 'Count']
             )
             
             fig = px.pie(
                 protocol_df,
-                values='Sayı',
-                names='Protokol',
+                values='Count',
+                names='Protocol',
                 hole=0.4,
                 color_discrete_sequence=px.colors.sequential.RdBu
             )
             fig.update_traces(textposition='inside', textinfo='percent+label')
             st.plotly_chart(fig, use_container_width=True)
         else:
-            st.info("Henüz veri yok...")
+            st.info("No data yet...")
         
-        # Canlı Paket Akışı
-        st.subheader("🔴 Canlı Paket Akışı")
+        # Live Packet Stream
+        st.subheader("🔴 Live Packet Stream")
         
         if show_raw_packets and recent_packets:
-            packet_df = pd.DataFrame(recent_packets[-20:])  # Son 20 paket
+            packet_df = pd.DataFrame(recent_packets[-20:])  # Last 20 packets
             st.dataframe(
                 packet_df[['timestamp', 'src_ip', 'dst_ip', 'protocol', 'dst_port']],
                 use_container_width=True,
                 hide_index=True
             )
         else:
-            st.info("📦 Ham paket verileri gizli. Görmek için soldaki ayarları değiştirin.")
+            st.info("📦 Raw packet data hidden. Change settings on the left to view.")
     
     with col_right:
-        # Son Alarmlar
-        st.subheader("🚨 Son Alarmlar")
+        # Recent Alarms
+        st.subheader("🚨 Recent Alarms")
         
         recent_alerts = detector.get_alerts(5)
         if recent_alerts:
@@ -277,59 +277,59 @@ else:
                     </div>
                     """, unsafe_allow_html=True)
         else:
-            st.success("✅ Henüz alarm yok!")
+            st.success("✅ No alarms yet!")
         
-        # Şüpheli IP'ler
-        st.subheader("🔍 Şüpheli IP'ler")
+        # Suspicious IPs
+        st.subheader("🔍 Suspicious IPs")
         
         if stats['suspicious_ips']:
             for sus_ip in stats['suspicious_ips'][:5]:
                 st.warning(f"⚠️ **{sus_ip['ip']}**\n\n{sus_ip['threat']}")
         else:
-            st.success("✅ Şüpheli aktivite yok!")
+            st.success("✅ No suspicious activity!")
     
     st.divider()
     
-    # Blacklist Tablosu
-    st.subheader("🚫 Blacklist - Engellenen IP'ler")
+    # Blacklist Table
+    st.subheader("🚫 Blacklist - Blocked IPs")
     
     if detector.blacklist:
         blacklist_df = pd.DataFrame(
-            [{'IP Adresi': ip, 'Durum': '🚫 Engellendi'} for ip in detector.blacklist]
+            [{'IP Address': ip, 'Status': '🚫 Blocked'} for ip in detector.blacklist]
         )
         st.dataframe(blacklist_df, use_container_width=True, hide_index=True)
         
-        if st.button("🗑️ Blacklist'i Temizle"):
+        if st.button("🗑️ Clear Blacklist"):
             detector.blacklist.clear()
-            st.success("✅ Blacklist temizlendi!")
+            st.success("✅ Blacklist cleared!")
             st.rerun()
     else:
-        st.info("Blacklist'te IP yok.")
+        st.info("No IPs in blacklist.")
     
-    # Rapor İndirme
+    # Report Download
     st.divider()
     col1, col2 = st.columns(2)
     
     with col1:
-        if st.button("📄 Güvenlik Raporu İndir"):
+        if st.button("📄 Download Security Report"):
             detector.export_report("security_report.json")
-            st.success("✅ Rapor 'security_report.json' olarak kaydedildi!")
+            st.success("✅ Report saved as 'security_report.json'!")
     
     with col2:
-        if st.button("🧹 Eski Verileri Temizle"):
+        if st.button("🧹 Clean Old Data"):
             detector.clear_old_data(hours=1)
-            st.success("✅ 1 saatten eski veriler temizlendi!")
+            st.success("✅ Deleted data older than 1 hour!")
 
 # Footer
 st.divider()
 st.markdown("""
 <div style='text-align: center; color: #888; padding: 2rem;'>
-    <p>🔒 <strong>Dijital Güvenlik Kamerası</strong> | Scapy + Streamlit + AI</p>
-    <p><small>⚠️ Sadece eğitim amaçlıdır. Yetkisiz ağlarda kullanmayın!</small></p>
+    <p>🔒 <strong>Digital Security Camera</strong> | Scapy + Streamlit + AI</p>
+    <p><small>⚠️ For educational purposes only. Do not use on unauthorized networks!</small></p>
 </div>
 """, unsafe_allow_html=True)
 
-# Otomatik yenileme
+# Auto refresh
 if auto_refresh and st.session_state.is_running:
     time.sleep(5)
     st.rerun()

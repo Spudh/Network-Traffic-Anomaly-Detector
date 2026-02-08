@@ -1,243 +1,243 @@
-# 🔒 Dijital Güvenlik Kamerası
+# 🔒 Digital Security Camera
 
-**Gerçek Zamanlı Ağ Trafiği İzleme ve Siber Saldırı Tespit Sistemi**
+**Real-Time Network Traffic Monitoring and Cyber Attack Detection System**
 
-Bu proje, bilgisayarınıza giren/çıkan tüm ağ paketlerini izleyen ve siber saldırıları otomatik olarak tespit eden bir güvenlik sistemidir.
-
----
-
-## 🎯 Özellikler
-
-### ✅ Modül A: The Sniffer (Veri Toplayıcı)
-- **Scapy** ile gerçek zamanlı paket yakalama
-- Kaynak/Hedef IP analizi
-- Protokol tespiti (TCP/UDP/ICMP)
-- Port numarası izleme
-- TCP Flag analizi (SYN, ACK, FIN, RST)
-
-### ✅ Modül B: The Brain (Tehdit Tespit Motoru)
-- **SYN Flood (DDoS)** saldırı tespiti
-- **Port Scanning** saldırı tespiti
-- **Packet Flooding** tespiti
-- Otomatik IP blacklist/whitelist yönetimi
-- Zaman bazlı tehdit analizi
-
-### ✅ Modül C: The Dashboard (Yönetici Paneli)
-- **Streamlit** ile modern web arayüzü
-- Canlı paket sayacı
-- Tehdit seviyesi göstergesi (Yeşil/Sarı/Turuncu/Kırmızı)
-- Protokol dağılımı pasta grafiği
-- Gerçek zamanlı alarm sistemi
-- Blacklist IP yönetimi
+This project is a security system that monitors all network packets entering/leaving your computer and automatically detects cyber attacks.
 
 ---
 
-## 📦 Kurulum
+## 🎯 Features
 
-### 1. Gereksinimler
+### ✅ Module A: The Sniffer (Data Collector)
+- **Scapy** based real-time packet capture
+- Source/Destination IP analysis
+- Protocol detection (TCP/UDP/ICMP)
+- Port number monitoring
+- TCP Flag analysis (SYN, ACK, FIN, RST)
+
+### ✅ Module B: The Brain (Threat Detection Engine)
+- **SYN Flood (DDoS)** attack detection
+- **Port Scanning** attack detection
+- **Packet Flooding** detection
+- Automatic IP blacklist/whitelist management
+- Time-based threat analysis
+
+### ✅ Module C: The Dashboard (Admin Panel)
+- **Streamlit** based modern web interface
+- Live packet counter
+- Threat level indicator (Green/Yellow/Orange/Red)
+- Protocol distribution pie chart
+- Real-time alarm system
+- Blacklist IP management
+
+---
+
+## 📦 Installation
+
+### 1. Requirements
 - **Python 3.8+**
-- **Npcap veya WinPcap** (Windows için - [İndir](https://npcap.com))
-- **Yönetici (Administrator) Yetkisi**
+- **Npcap or WinPcap** (for Windows - [Download](https://npcap.com))
+- **Administrator Privileges**
 
-### 2. Kütüphaneleri Yükleyin
+### 2. Install Libraries
 
 ```powershell
 pip install -r requirements.txt
 ```
 
-### 3. Npcap Kurulumu (Windows)
-1. [Npcap İndirme Sayfası](https://npcap.com/#download)'na gidin
-2. WinPcap API uyumluluğu ile yükleyin
-3. Bilgisayarı yeniden başlatın
+### 3. Npcap Installation (Windows)
+1. Go to [Npcap Download Page](https://npcap.com/#download)
+2. Install with WinPcap API compatibility
+3. Restart your computer
 
 ---
 
-## 🚀 Kullanım
+## 🚀 Usage
 
-### Dashboard ile Çalıştırma (Önerilen)
+### Running with Dashboard (Recommended)
 
 ```powershell
-# VS Code'u Yönetici olarak çalıştırın!
+# Run VS Code as Administrator!
 streamlit run dashboard.py
 ```
 
-Tarayıcınızda otomatik olarak `http://localhost:8501` adresi açılacaktır.
+Your browser will automatically open to `http://localhost:8501`.
 
-### Terminal ile Test
+### Terminal Testing
 
-#### Sniffer Modülünü Test Et
+#### Test Sniffer Module
 ```powershell
 python sniffer.py
 ```
 
-#### Detector Modülünü Test Et
+#### Test Detector Module
 ```powershell
 python detector.py
 ```
 
 ---
 
-## 🎮 Dashboard Kullanımı
+## 🎮 Dashboard Usage
 
-### Başlangıç
-1. **VS Code'u Yönetici Olarak Açın**
-2. Terminal'de: `streamlit run dashboard.py`
-3. Sol panelden **"🚀 Snifferi Başlat"** butonuna tıklayın
-4. Ağ trafiğinizi gerçek zamanlı izleyin!
+### Getting Started
+1. **Open VS Code as Administrator**
+2. In Terminal: `streamlit run dashboard.py`
+3. Click the **"🚀 Start Sniffer"** button on the left panel
+4. Monitor your network traffic in real-time!
 
-### Özellikler
+### Features
 
-#### 📊 Metrikler
-- **Toplam Paket**: Yakalanan toplam paket sayısı
-- **Paket/Saniye**: Anlık trafik hızı
-- **Aktif Alarm**: Tespit edilen tehdit sayısı
-- **Blacklist**: Engellenen IP sayısı
+#### 📊 Metrics
+- **Total Packets**: Total number of captured packets
+- **Packets/Second**: Current traffic speed
+- **Active Alarms**: Number of detected threats
+- **Blacklist**: Number of blocked IPs
 
-#### 🎨 Tehdit Seviyeleri
-- 🟢 **SAFE (Güvenli)**: Normal trafik
-- 🟡 **SUSPICIOUS (Şüpheli)**: Anormal aktivite
-- 🟠 **DANGER (Tehlike)**: Port tarama tespiti
-- 🔴 **CRITICAL (Kritik)**: DDoS saldırısı altında
+#### 🎨 Threat Levels
+- 🟢 **SAFE**: Normal traffic
+- 🟡 **SUSPICIOUS**: Abnormal activity
+- 🟠 **DANGER**: Port scanning detected
+- 🔴 **CRITICAL**: DDoS attack underway
 
-#### 🚨 Alarm Sistemi
-Gerçek zamanlı olarak tespit edilen tehditler:
-- **SYN Flood**: Aşırı SYN paketi gönderimi (DDoS göstergesi)
-- **Port Scanning**: Birden fazla porta ardışık bağlantı denemesi
-- **Packet Flooding**: Anormal yüksek paket trafiği
+#### 🚨 Alarm System
+Real-time detected threats:
+- **SYN Flood**: Excessive SYN packet transmission (DDoS indicator)
+- **Port Scanning**: Sequential connection attempts to multiple ports
+- **Packet Flooding**: Abnormally high packet traffic
 
 ---
 
-## 🧪 Test Senaryoları
+## 🧪 Test Scenarios
 
-### Senaryo 1: Normal Trafik
+### Scenario 1: Normal Traffic
 ```python
 python detector.py
-# Normal internet trafiği simülasyonu
+# Normal internet traffic simulation
 ```
 
-### Senaryo 2: SYN Flood Saldırısı
+### Scenario 2: SYN Flood Attack
 ```python
-# detector.py içindeki test senaryosunu çalıştırın
-# 150 SYN paketi gönderilir, alarm tetiklenir
+# Run the test scenario in detector.py
+# 150 SYN packets are sent, alarm is triggered
 ```
 
-### Senaryo 3: Port Scanning
+### Scenario 3: Port Scanning
 ```python
-# 25 farklı porta ardışık bağlantı denemesi
-# Port tarama alarmı tetiklenir
+# Sequential connection attempts to 25 different ports
+# Port scanning alarm is triggered
 ```
 
 ---
 
-## 📁 Proje Yapısı
+## 📁 Project Structure
 
 ```
-New project/
+Network-Traffic-Anomaly-Detector/
 │
-├── sniffer.py          # Modül A: Paket yakalama
-├── detector.py         # Modül B: Tehdit analizi
-├── dashboard.py        # Modül C: Web arayüzü
-├── requirements.txt    # Gerekli kütüphaneler
-└── README.md           # Bu dosya
+├── sniffer.py          # Module A: Packet capture
+├── detector.py         # Module B: Threat analysis
+├── dashboard.py        # Module C: Web interface
+├── requirements.txt    # Required libraries
+└── README.md           # This file
 ```
 
 ---
 
-## 🛡️ Güvenlik ve Yasal Uyarı
+## 🛡️ Security and Legal Warning
 
-⚠️ **UYARI**: Bu araç yalnızca eğitim ve araştırma amaçlıdır.
+⚠️ **WARNING**: This tool is for educational and research purposes only.
 
-- ✅ **Kendi ağınızda** test edebilirsiniz
-- ❌ **Başkasının ağında** izinsiz kullanmayın
-- ❌ **Yasadışı aktivitelerde** kullanmayın
+- ✅ You can **test on your own network**
+- ❌ **Do not use without permission** on someone else's network
+- ❌ **Do not use for illegal activities**
 
-Yetkisiz ağ dinleme birçok ülkede **suçtur**. Yasal sorumluluğu kabul ettiğinizi unutmayın.
-
----
-
-## 🔧 Sorun Giderme
-
-### "PermissionError" Hatası
-**Çözüm**: VS Code'u **Yönetici olarak çalıştırın**
-
-### "Npcap/WinPcap bulunamadı" Hatası
-**Çözüm**: [Npcap'i yükleyin](https://npcap.com) ve bilgisayarı yeniden başlatın
-
-### Paket Yakalanmıyor
-**Çözüm**:
-1. Güvenlik duvarını geçici olarak kapatın
-2. Antivirüs yazılımını kontrol edin
-3. Doğru ağ arayüzünü seçin
+Unauthorized network monitoring is a **crime** in most countries. Accept legal responsibility for your actions.
 
 ---
 
-## 🚀 Gelecek Özellikler (Roadmap)
+## 🔧 Troubleshooting
 
-- [ ] **Makine Öğrenmesi** ile akıllı tehdit tespiti
-- [ ] **GeoIP** ile IP konum haritası
-- [ ] **Email/SMS** alarm bildirimleri
-- [ ] **Otomatik Firewall** kuralı oluşturma
-- [ ] **Ağ trafiği kaydı** (PCAP export)
-- [ ] **Multi-network** desteği (Birden fazla ağ kartı)
+### "PermissionError" Error
+**Solution**: Run VS Code **as Administrator**
+
+### "Npcap/WinPcap not found" Error
+**Solution**: [Install Npcap](https://npcap.com) and restart your computer
+
+### No Packets Being Captured
+**Solution**:
+1. Temporarily disable firewall
+2. Check antivirus software
+3. Select the correct network interface
 
 ---
 
-## 📚 Teknik Detaylar
+## 🚀 Future Features (Roadmap)
 
-### Kullanılan Teknolojiler
-- **Scapy**: Paket yakalama ve manipülasyonu
+- [ ] **Machine Learning** based intelligent threat detection
+- [ ] **GeoIP** based IP location mapping
+- [ ] **Email/SMS** alert notifications
+- [ ] **Automatic Firewall** rule creation
+- [ ] **Network traffic recording** (PCAP export)
+- [ ] **Multi-network** support (Multiple network adapters)
+
+---
+
+## 📚 Technical Details
+
+### Technologies Used
+- **Scapy**: Packet capture and manipulation
 - **Streamlit**: Web dashboard framework
-- **Plotly**: İnteraktif grafikler
-- **Pandas**: Veri analizi
-- **Threading**: Çoklu işlem yönetimi
+- **Plotly**: Interactive charts
+- **Pandas**: Data analysis
+- **Threading**: Multi-threading management
 
-### Tespit Algoritmaları
+### Detection Algorithms
 
-#### SYN Flood Tespiti
+#### SYN Flood Detection
 ```python
 IF (SYN_count > 100) AND (ACK_count < 5):
-    ALARM = "DDoS Saldırısı!"
+    ALARM = "DDoS Attack!"
 ```
 
-#### Port Scanning Tespiti
+#### Port Scanning Detection
 ```python
-IF (farklı_port_sayısı > 20) AND (süre < 60 saniye):
-    ALARM = "Port Tarama!"
+IF (different_port_count > 20) AND (time < 60 seconds):
+    ALARM = "Port Scanning!"
 ```
 
 ---
 
-## 🤝 Katkıda Bulunma
+## 🤝 Contributing
 
-Bu projeyi geliştirmek için:
-1. Fork yapın
-2. Yeni özellik ekleyin
-3. Pull request gönderin
-
----
-
-## 📝 Lisans
-
-Bu proje MIT lisansı altında yayınlanmıştır. Eğitim amaçlı kullanım serbesttir.
+To contribute to this project:
+1. Fork it
+2. Add new features
+3. Send a pull request
 
 ---
 
-## 👤 Geliştirici
+## 📝 License
 
-**Dijital Güvenlik Kamerası Projesi**
-- Siber Güvenlik Eğitim Aracı
-- Ağ Protokolleri ve Paket Analizi
-- Python ile Sistem Programlama
+This project is released under the MIT License. Educational use is permitted.
 
 ---
 
-## 📞 Destek
+## 👤 Developer
 
-Sorularınız için:
-- 📖 README dosyasını okuyun
-- 🐛 Issue açın (GitHub'da)
-- 💬 Kod yorumlarını inceleyin
+**Digital Security Camera Project**
+- Cybersecurity Education Tool
+- Network Protocols and Packet Analysis
+- System Programming with Python
 
 ---
 
-**🔒 Güvenli İnternet Kullanımı!**
+## 📞 Support
+
+For your questions:
+- 📖 Read the README file
+- 🐛 Open an Issue (on GitHub)
+- 💬 Review code comments
+
+---
+
+**🔒 Safe Internet Usage!**
