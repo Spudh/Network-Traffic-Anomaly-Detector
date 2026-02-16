@@ -6,6 +6,9 @@ Bu modül, sniffer'dan gelen verileri analiz ederek siber saldırıları tespit 
 from datetime import datetime, timedelta
 from collections import defaultdict
 import json
+import threading
+import requests
+import time
 
 class ThreatDetector:
     """
@@ -24,6 +27,11 @@ class ThreatDetector:
         self.alerts = []
         self.blacklist = set()  # Engellenecek IP'ler
         self.whitelist = set(['127.0.0.1', '::1'])  # Güvenli IP'ler (localhost)
+        
+        # GeoIP cache - IP konum bilgileri
+        self.ip_locations = {}
+        self.location_lock = threading.Lock()
+        self.last_geoip_query = 0  # Rate limiting için
         
         # Zaman bazlı takip için
         self.ip_activity = defaultdict(lambda: {
@@ -76,6 +84,8 @@ class ThreatDetector:
         
         if activity['first_seen'] is None:
             activity['first_seen'] = current_time
+            # Yeni IP tespit edildi - arka planda konum sorgula
+            threading.Thread(target=self.get_ip_location, args=(src_ip,), daemon=True).start()
         
         activity['last_seen'] = current_time
         activity['packet_count'] += 1
@@ -237,6 +247,93 @@ class ThreatDetector:
         """IP adresini whitelist'e ekler."""
         self.whitelist.add(ip)
         print(f"✅ {ip} adresi whitelist'e eklendi.")
+    
+    def get_ip_location(self, ip):
+        """
+        IP adresinin coğrafi konumunu bulur (GeoIP).
+        
+        Args:
+            ip: IP adresi
+            
+        Returns:
+            dict: Konum bilgileri {'ip', 'city', 'country', 'latitude', 'longitude'}
+        """
+        # Private/Local IP'leri atla
+        if ip in ['127.0.0.1', '::1'] or ip.startswith(('192.168.', '10.', '172.')):
+            return None
+        
+        # Cache kontrolü
+        with self.location_lock:
+            if ip in self.ip_locations:
+                return self.ip_locations[ip]
+        
+        # Rate limiting: Her sorgu arası en az 1.5 saniye bekle (ip-api.com: 45/dakika)
+        time_since_last = time.time() - self.last_geoip_query
+        if time_since_last < 1.5:
+            time.sleep(1.5 - time_since_last)
+        
+        print(f"🌍 GeoIP sorgulanıyor: {ip}")  # DEBUG
+        self.last_geoip_query = time.time()
+        
+        # Servis 1: ip-api.com (En güvenilir, ücretsiz, limit: 45/dakika)
+        try:
+            print(f"  🔍 ip-api.com deneniyor...")  # DEBUG
+            response = requests.get(f'http://ip-api.com/json/{ip}', timeout=5)
+            print(f"  📡 Status: {response.status_code}")  # DEBUG
+            if response.status_code == 200:
+                data = response.json()
+                print(f"  📦 Response: {data.get('status', 'unknown')}")  # DEBUG
+                if data.get('status') == 'success':
+                    location = {
+                        'ip': ip,
+                        'city': data.get('city', 'Unknown'),
+                        'region': data.get('regionName', 'Unknown'),
+                        'country': data.get('country', 'Unknown'),
+                        'latitude': float(data.get('lat', 0.0)),
+                        'longitude': float(data.get('lon', 0.0))
+                    }
+                    
+                    if location['latitude'] != 0.0 and location['longitude'] != 0.0:
+                        with self.location_lock:
+                            self.ip_locations[ip] = location
+                        print(f"✅ Konum bulundu: {ip} → {location['city']}, {location['country']}")  # DEBUG
+                        return location
+                else:
+                    print(f"  ⚠️ ip-api.com hatası: {data.get('message', 'Unknown')}")  # DEBUG
+        except Exception as e:
+            print(f"  ❌ ip-api.com exception: {str(e)[:80]}")  # DEBUG
+        
+        # Servis 2: ipapi.co (Fallback)
+        try:
+            print(f"  🔍 ipapi.co deneniyor...")  # DEBUG
+            response = requests.get(f'https://ipapi.co/{ip}/json/', timeout=5)
+            if response.status_code == 200:
+                data = response.json()
+                if 'error' not in data:
+                    location = {
+                        'ip': ip,
+                        'city': data.get('city', 'Unknown'),
+                        'region': data.get('region', 'Unknown'),
+                        'country': data.get('country_name', 'Unknown'),
+                        'latitude': float(data.get('latitude', 0.0)),
+                        'longitude': float(data.get('longitude', 0.0))
+                    }
+                    
+                    if location['latitude'] != 0.0 and location['longitude'] != 0.0:
+                        with self.location_lock:
+                            self.ip_locations[ip] = location
+                        print(f"✅ Konum bulundu: {ip} → {location['city']}, {location['country']}")  # DEBUG
+                        return location
+        except Exception as e:
+            print(f"  ❌ ipapi.co exception: {str(e)[:80]}")  # DEBUG
+        
+        print(f"❌ {ip} için konum bulunamadı (tüm servisler başarısız)")  # DEBUG
+        return None
+    
+    def get_all_ip_locations(self):
+        """Tüm IP konumlarını döndürür."""
+        with self.location_lock:
+            return list(self.ip_locations.values())
     
     def get_threat_level(self):
         """

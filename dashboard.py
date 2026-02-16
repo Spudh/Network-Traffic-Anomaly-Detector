@@ -550,6 +550,122 @@ else:
     
     st.divider()
     
+    # 🌍 GeoIP World Map (YENİ ÖZELLİK!)
+    st.markdown('<h3 class="section-header">🌍 Global Threat Map</h3>', unsafe_allow_html=True)
+    
+    # Manuel refresh butonu
+    col1, col2, col3 = st.columns([2, 1, 1])
+    with col2:
+        if st.button("🔄 Refresh Locations", use_container_width=True):
+            # Tüm public IP'leri al ve sorgula
+            all_ips = list(detector.ip_activity.keys())
+            public_ips = [ip for ip in all_ips if not (ip.startswith(('192.168.', '10.', '172.')) or ip in ['127.0.0.1', '::1'])]
+            
+            if public_ips:
+                st.info(f"🌍 {len(public_ips)} IP sorgulanıyor...")
+                for ip in public_ips[:10]:  # İlk 10 IP
+                    detector.get_ip_location(ip)
+                time.sleep(2)
+                st.rerun()
+            else:
+                st.warning("⚠️ Public IP bulunamadı")
+    
+    with col3:
+        public_count = len([ip for ip in detector.ip_activity.keys() 
+                           if not (ip.startswith(('192.168.', '10.', '172.')) or ip in ['127.0.0.1', '::1'])])
+        st.metric("Public IPs", public_count)
+    
+    ip_locations = detector.get_all_ip_locations()
+    
+    if ip_locations and len(ip_locations) > 0:
+        map_df = pd.DataFrame(ip_locations)
+        map_df = map_df[(map_df['latitude'] != 0.0) & (map_df['longitude'] != 0.0)]
+        
+        if not map_df.empty:
+            # Tehdit durumuna göre renklendirme
+            map_df['status'] = map_df['ip'].apply(
+                lambda x: '🚫 BLOCKED' if x in detector.blacklist else '✅ Active'
+            )
+            map_df['color'] = map_df['ip'].apply(
+                lambda x: '#ff6b6b' if x in detector.blacklist else '#667eea'
+            )
+            
+            # Plotly scatter_geo haritası
+            fig = go.Figure()
+            
+            # Active IPs (mavi)
+            active = map_df[~map_df['ip'].isin(detector.blacklist)]
+            if not active.empty:
+                fig.add_trace(go.Scattergeo(
+                    lon=active['longitude'],
+                    lat=active['latitude'],
+                    text=active.apply(
+                        lambda r: f"<b>{r['ip']}</b><br>{r['city']}, {r['country']}<br>Status: {r['status']}", 
+                        axis=1
+                    ),
+                    mode='markers',
+                    marker=dict(size=8, color='#667eea', line=dict(width=1, color='white')),
+                    name='Active IPs',
+                    hovertemplate='%{text}<extra></extra>'
+                ))
+            
+            # Blocked IPs (kırmızı)
+            blocked = map_df[map_df['ip'].isin(detector.blacklist)]
+            if not blocked.empty:
+                fig.add_trace(go.Scattergeo(
+                    lon=blocked['longitude'],
+                    lat=blocked['latitude'],
+                    text=blocked.apply(
+                        lambda r: f"<b>{r['ip']}</b><br>{r['city']}, {r['country']}<br>Status: {r['status']}", 
+                        axis=1
+                    ),
+                    mode='markers',
+                    marker=dict(size=15, color='#ff6b6b', symbol='x', line=dict(width=2, color='white')),
+                    name='Blocked IPs',
+                    hovertemplate='%{text}<extra></extra>'
+                ))
+            
+            fig.update_layout(
+                title={'text': f'🌍 Detected IP Locations ({len(map_df)} total)', 'font': {'size': 18, 'color': '#cbd5e1'}},
+                geo=dict(
+                    projection_type='natural earth',
+                    showland=True,
+                    landcolor='#1e293b',
+                    oceancolor='#0f172a',
+                    showcountries=True,
+                    countrycolor='#334155',
+                    coastlinecolor='#475569',
+                    bgcolor='#0f172a'
+                ),
+                paper_bgcolor='rgba(0,0,0,0)',
+                height=500,
+                showlegend=True,
+                legend=dict(bgcolor='rgba(30,41,59,0.8)', bordercolor='#334155', borderwidth=1)
+            )
+            
+            st.plotly_chart(fig, use_container_width=True)
+            
+            # İstatistikler
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                st.metric("📍 Unique Locations", len(map_df))
+            with col2:
+                st.metric("🌏 Countries", map_df['country'].nunique())
+            with col3:
+                st.metric("🚫 Blocked", len(blocked) if not blocked.empty else 0)
+        else:
+            st.info("⏳ Waiting for geolocation data...")
+    else:
+        st.markdown("""
+        <div style='background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+                    border: 1px solid #334155; padding: 2rem; border-radius: 1rem; text-align: center;'>
+            <p style='color: #94a3b8;'>🌍 No IP locations detected yet</p>
+            <small style='color: #64748b;'>IP addresses will appear as they are detected</small>
+        </div>
+        """, unsafe_allow_html=True)
+    
+    st.divider()
+    
     # Blacklist Table
     st.markdown('<h3 class="section-header">🚫 Blocked IPs (Blacklist)</h3>', unsafe_allow_html=True)
     

@@ -29,6 +29,7 @@ This project is a security system that monitors all network packets entering/lea
 - Protocol distribution pie chart
 - Real-time alarm system
 - Blacklist IP management
+- **🌍 GeoIP World Map** - Interactive global threat visualization
 
 ---
 
@@ -113,6 +114,12 @@ python detector.py
 - **Active Alarms**: Number of detected threats
 - **Blacklist**: Number of blocked IPs
 
+#### 🌍 Global Threat Map (NEW!)
+- **Interactive world map** showing real-time IP geolocation
+- **Color-coded markers**: Blue for active IPs, Red for blocked threats
+- **Hover details**: IP address, city, country information
+- **Statistics**: Unique locations, country count, blocked IPs
+
 #### 🎨 Threat Levels
 - 🟢 **SAFE**: Normal traffic
 - 🟡 **SUSPICIOUS**: Abnormal activity
@@ -194,7 +201,7 @@ Unauthorized network monitoring is a **crime** in most countries. Accept legal r
 ## 🚀 Future Features (Roadmap)
 
 - [ ] **Machine Learning** based intelligent threat detection
-- [ ] **GeoIP** based IP location mapping
+- [x] **GeoIP** based IP location mapping ✅ COMPLETED
 - [ ] **Email/SMS** alert notifications
 - [ ] **Automatic Firewall** rule creation
 - [ ] **Network traffic recording** (PCAP export)
@@ -207,9 +214,10 @@ Unauthorized network monitoring is a **crime** in most countries. Accept legal r
 ### Technologies Used
 - **Scapy**: Packet capture and manipulation
 - **Streamlit**: Web dashboard framework
-- **Plotly**: Interactive charts
+- **Plotly**: Interactive charts and geographic maps
 - **Pandas**: Data analysis
 - **Threading**: Multi-threading management
+- **IP2GeoTools & Requests**: IP geolocation services
 
 ### Detection Algorithms
 
