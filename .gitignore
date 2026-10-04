@@ -4,3 +4,18 @@ venv/
 __pycache__/
 *.csv
 .DS_Store
+
+# Logs
+logs/
+*.log
+
+# Captures
+captures/
+*.pcap
+
+# Reports
+security_report.json
+
+# IDE
+.vscode/
+.idea/

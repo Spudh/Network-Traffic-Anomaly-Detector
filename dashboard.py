@@ -1,6 +1,17 @@
 """
 MODULE C: THE DASHBOARD (Admin Panel)
 Creates a visual security center with Streamlit.
+
+Features:
+- Real-time packet monitoring
+- Traffic over time chart (NEW)
+- Top Talkers table (NEW)
+- Bandwidth monitoring (NEW)
+- PCAP export (NEW)
+- GeoIP world map
+- Threat level indicators
+- IP blacklist/whitelist management
+- Configurable alert sensitivity
 """
 
 import streamlit as st
@@ -12,6 +23,10 @@ import threading
 import time
 from sniffer import NetworkSniffer
 from detector import ThreatDetector
+from config_manager import Config, setup_logging
+
+# Load configuration
+config = Config()
 
 # Page configuration
 st.set_page_config(
@@ -232,17 +247,70 @@ st.markdown("""
         font-weight: 600;
         border: 1px solid #f87171;
     }
+    
+    /* Top talkers table row */
+    .talker-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 0.5rem 0.75rem;
+        background: rgba(30, 41, 59, 0.6);
+        border-radius: 0.5rem;
+        margin-bottom: 0.4rem;
+        border: 1px solid #1e293b;
+        transition: all 0.2s ease;
+    }
+    
+    .talker-row:hover {
+        border-color: #667eea;
+        background: rgba(30, 41, 59, 0.9);
+    }
+    
+    .talker-ip {
+        color: #e2e8f0;
+        font-weight: 600;
+        font-family: 'Courier New', monospace;
+        font-size: 0.85rem;
+    }
+    
+    .talker-stats {
+        color: #94a3b8;
+        font-size: 0.8rem;
+    }
+    
+    /* Bandwidth card */
+    .bandwidth-card {
+        background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+        border: 1px solid #334155;
+        padding: 1rem 1.5rem;
+        border-radius: 1rem;
+        text-align: center;
+    }
+    
+    .bandwidth-value {
+        font-size: 1.5rem;
+        font-weight: 700;
+        color: #a78bfa;
+    }
+    
+    .bandwidth-label {
+        color: #94a3b8;
+        font-size: 0.8rem;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+    }
 </style>
 """, unsafe_allow_html=True)
 
 # Session State initialization
 if 'sniffer' not in st.session_state:
-    st.session_state.sniffer = NetworkSniffer()
-    st.session_state.detector = ThreatDetector()
+    st.session_state.sniffer = NetworkSniffer(config)
+    st.session_state.detector = ThreatDetector(config)
     st.session_state.is_running = False
     st.session_state.sniff_thread = None
     st.session_state.packets_history = []
     st.session_state.threat_history = []
+    st.session_state.packet_ids = set()  # FIX: O(1) lookup for duplicate detection
 
 sniffer = st.session_state.sniffer
 detector = st.session_state.detector
@@ -317,10 +385,17 @@ with st.sidebar.expander("🛡️ IP MANAGEMENT", expanded=False):
     st.markdown(f"**Whitelisted IPs:** {len(detector.whitelist)}")
     st.markdown(f"**Blacklisted IPs:** {len(detector.blacklist)}")
 
-# Settings
+# Settings - NOW FUNCTIONAL
 with st.sidebar.expander("⚙️ ADVANCED SETTINGS", expanded=False):
-    alert_sensitivity = st.slider("Alert Sensitivity", 1, 10, 5)
-    max_history = st.slider("Max History Size", 100, 1000, 500, step=100)
+    alert_sensitivity = st.slider("Alert Sensitivity", 1, 10, 5, key="alert_sensitivity",
+                                   help="Higher = more sensitive (detects smaller anomalies)")
+    max_history = st.slider("Max History Size", 100, 1000, 
+                             config.get('dashboard', 'max_packet_history', default=500),
+                             step=100, key="max_history",
+                             help="Maximum number of packets to keep in memory")
+    
+    # Apply sensitivity to detector thresholds
+    detector.update_thresholds(alert_sensitivity)
 
 # Main content area
 if not st.session_state.is_running:
@@ -366,6 +441,8 @@ if not st.session_state.is_running:
             "🚨 <strong>SYN Flood (DDoS)</strong> - Excessive SYN packets",
             "🔍 <strong>Port Scanning</strong> - Sequential port connection attempts",
             "📊 <strong>Packet Flooding</strong> - Abnormal traffic volume",
+            "🌐 <strong>DNS Amplification</strong> - DNS reflection attack",
+            "📡 <strong>UDP Flood</strong> - UDP-based volumetric attack",
             "🚫 <strong>Blacklist Blocking</strong> - IP-based protection",
             "⏱️ <strong>Time-based Analysis</strong> - Pattern detection"
         ]
@@ -376,15 +453,29 @@ else:
     # Get statistics first
     stats = sniffer.get_statistics()
     recent_packets = sniffer.get_recent_packets(max_count=100)
+    bandwidth = sniffer.get_bandwidth_info()
     
-    # Analyze recent packets
+    # Analyze recent packets (FIX: O(1) duplicate detection with set)
     for packet in recent_packets:
-        if packet not in st.session_state.packets_history:
+        pkt_id = f"{packet['timestamp']}_{packet['src_ip']}_{packet['dst_ip']}_{packet.get('dst_port', '')}"
+        if pkt_id not in st.session_state.packet_ids:
+            st.session_state.packet_ids.add(pkt_id)
             threat = detector.analyze_packet(packet)
             st.session_state.packets_history.append(packet)
             
             if threat:
                 st.session_state.threat_history.append(threat)
+    
+    # FIX: Limit packet history size based on config
+    if len(st.session_state.packets_history) > max_history:
+        overflow = len(st.session_state.packets_history) - max_history
+        st.session_state.packets_history = st.session_state.packets_history[overflow:]
+        # Also trim the packet_ids set (keep only recent)
+        recent_ids = set()
+        for pkt in st.session_state.packets_history[-max_history:]:
+            pid = f"{pkt['timestamp']}_{pkt['src_ip']}_{pkt['dst_ip']}_{pkt.get('dst_port', '')}"
+            recent_ids.add(pid)
+        st.session_state.packet_ids = recent_ids
     
     # Overall threat level
     threat_level = detector.get_threat_level()
@@ -393,7 +484,7 @@ else:
     # Top metrics with modern cards
     st.markdown('<h3 class="section-header">📊 Live Statistics</h3>', unsafe_allow_html=True)
     
-    col1, col2, col3, col4 = st.columns(4)
+    col1, col2, col3, col4, col5 = st.columns(5)
     
     metrics_data = [
         {
@@ -412,13 +503,20 @@ else:
         },
         {
             "col": col3,
+            "label": "Bandwidth",
+            "value": bandwidth['total_formatted'],
+            "icon": "📶",
+            "delta": f"↓{bandwidth['received_formatted']}"
+        },
+        {
+            "col": col4,
             "label": "Active Threats",
             "value": len(detector.alerts),
             "icon": "🚨",
             "delta": "High" if len(detector.alerts) > 10 else "Normal"
         },
         {
-            "col": col4,
+            "col": col5,
             "label": "Blocked IPs",
             "value": len(detector.blacklist),
             "icon": "🚫",
@@ -447,6 +545,55 @@ else:
         unsafe_allow_html=True
     )
     
+    st.divider()
+    
+    # ============================================
+    # NEW: Traffic Over Time Chart
+    # ============================================
+    st.markdown('<h3 class="section-header">📈 Traffic Over Time</h3>', unsafe_allow_html=True)
+    
+    traffic_data = sniffer.get_traffic_history()
+    if traffic_data and len(traffic_data) > 1:
+        traffic_df = pd.DataFrame(traffic_data)
+        
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(
+            x=traffic_df['time'],
+            y=traffic_df['packets_per_sec'],
+            mode='lines+markers',
+            name='Packets/sec',
+            line=dict(color='#667eea', width=2, shape='spline'),
+            marker=dict(size=4, color='#667eea'),
+            fill='tozeroy',
+            fillcolor='rgba(102, 126, 234, 0.1)',
+            hovertemplate='<b>%{x}</b><br>%{y:.1f} pkt/s<extra></extra>'
+        ))
+        
+        fig.update_layout(
+            paper_bgcolor='rgba(0,0,0,0)',
+            plot_bgcolor='rgba(0,0,0,0)',
+            font=dict(color='#cbd5e1'),
+            height=300,
+            margin=dict(l=40, r=20, t=20, b=40),
+            xaxis=dict(
+                showgrid=True,
+                gridcolor='rgba(51, 65, 85, 0.5)',
+                title='Time',
+                titlefont=dict(size=12)
+            ),
+            yaxis=dict(
+                showgrid=True,
+                gridcolor='rgba(51, 65, 85, 0.5)',
+                title='Packets/sec',
+                titlefont=dict(size=12)
+            ),
+            hovermode='x unified'
+        )
+        
+        st.plotly_chart(fig, use_container_width=True)
+    else:
+        st.info("⏳ Collecting traffic data... Chart will appear in a few seconds.")
+    
     # Two column layout
     col_left, col_right = st.columns([2, 1], gap="large")
     
@@ -465,7 +612,7 @@ else:
                 values='Count',
                 names='Protocol',
                 hole=0.4,
-                color_discrete_sequence=['#667eea', '#764ba2', '#f87171', '#fbbf24'],
+                color_discrete_sequence=['#667eea', '#764ba2', '#f87171', '#fbbf24', '#34d399'],
                 title="Network Traffic by Protocol"
             )
             fig.update_layout(
@@ -485,8 +632,9 @@ else:
         
         if show_raw_packets and recent_packets:
             packet_df = pd.DataFrame(recent_packets[-20:])  # Last 20 packets
+            display_cols = [c for c in ['timestamp', 'src_ip', 'dst_ip', 'protocol', 'dst_port', 'length'] if c in packet_df.columns]
             st.dataframe(
-                packet_df[['timestamp', 'src_ip', 'dst_ip', 'protocol', 'dst_port']],
+                packet_df[display_cols],
                 use_container_width=True,
                 hide_index=True
             )
@@ -504,6 +652,36 @@ else:
             """, unsafe_allow_html=True)
     
     with col_right:
+        # ============================================
+        # NEW: Top Talkers
+        # ============================================
+        st.markdown('<h3 class="section-header">🏆 Top Talkers</h3>', unsafe_allow_html=True)
+        
+        top_talkers = sniffer.get_top_talkers(
+            config.get('dashboard', 'top_talkers_count', default=10)
+        )
+        
+        if top_talkers:
+            for i, talker in enumerate(top_talkers[:8]):
+                rank_emoji = ["🥇", "🥈", "🥉"][i] if i < 3 else f"#{i+1}"
+                is_blocked = talker['ip'] in detector.blacklist
+                ip_color = "#ff6b6b" if is_blocked else "#e2e8f0"
+                badge = ' <span class="danger-badge">BLOCKED</span>' if is_blocked else ""
+                
+                st.markdown(f"""
+                <div class="talker-row">
+                    <div>
+                        <span style="margin-right: 0.5rem;">{rank_emoji}</span>
+                        <span class="talker-ip" style="color: {ip_color};">{talker['ip']}</span>{badge}
+                    </div>
+                    <div class="talker-stats">{talker['packets']:,} pkt · {talker['bytes_formatted']}</div>
+                </div>
+                """, unsafe_allow_html=True)
+        else:
+            st.info("⏳ Waiting for traffic data...")
+        
+        st.markdown("<br>", unsafe_allow_html=True)
+        
         # Recent Alarms
         st.markdown('<h3 class="section-header">🚨 Recent Threats</h3>', unsafe_allow_html=True)
         
@@ -550,7 +728,7 @@ else:
     
     st.divider()
     
-    # 🌍 GeoIP World Map (YENİ ÖZELLİK!)
+    # 🌍 GeoIP World Map
     st.markdown('<h3 class="section-header">🌍 Global Threat Map</h3>', unsafe_allow_html=True)
     
     # Manuel refresh butonu
@@ -563,7 +741,8 @@ else:
             
             if public_ips:
                 st.info(f"🌍 {len(public_ips)} IP sorgulanıyor...")
-                for ip in public_ips[:10]:  # İlk 10 IP
+                batch_size = config.get('geoip', 'max_batch_query', default=10)
+                for ip in public_ips[:batch_size]:
                     detector.get_ip_location(ip)
                 time.sleep(2)
                 st.rerun()
@@ -699,11 +878,11 @@ else:
         </div>
         """, unsafe_allow_html=True)
     
-    # Report Download
+    # Report Download & Actions
     st.divider()
     st.markdown('<h3 class="section-header">📥 Actions & Export</h3>', unsafe_allow_html=True)
     
-    col1, col2, col3 = st.columns(3)
+    col1, col2, col3, col4 = st.columns(4)
     
     with col1:
         if st.button("📄 DOWNLOAD REPORT", use_container_width=True):
@@ -711,11 +890,19 @@ else:
             st.success("✅ Report saved as 'security_report.json'!")
     
     with col2:
+        if st.button("💾 EXPORT PCAP", use_container_width=True):
+            pcap_file = sniffer.export_pcap()
+            if pcap_file:
+                st.success(f"✅ PCAP saved: {pcap_file}")
+            else:
+                st.warning("⚠️ No packets to export or PCAP disabled")
+    
+    with col3:
         if st.button("🧹 CLEAN OLD DATA", use_container_width=True):
             detector.clear_old_data(hours=1)
             st.success("✅ Deleted data older than 1 hour!")
     
-    with col3:
+    with col4:
         if st.button("📊 REFRESH STATS", use_container_width=True):
             st.rerun()
 
@@ -731,5 +918,5 @@ st.markdown("""
 
 # Auto refresh
 if auto_refresh and st.session_state.is_running:
-    time.sleep(5)
+    time.sleep(config.get('dashboard', 'auto_refresh_seconds', default=5))
     st.rerun()

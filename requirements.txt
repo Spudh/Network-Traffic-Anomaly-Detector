@@ -1,20 +1,23 @@
-# Dijital Güvenlik Kamerası - Gerekli Kütüphaneler
+# 🔒 Digital Security Camera - Required Libraries
 
-# Ağ Paket Yakalama
+# Network Packet Capture
 scapy>=2.5.0
 
 # Web Dashboard
 streamlit>=1.30.0
 
-# Veri İşleme ve Analiz
+# Data Processing & Analysis
 pandas>=2.0.0
 numpy>=1.24.0
 
-# Görselleştirme
+# Visualization
 plotly>=5.18.0
 
-# GeoIP - IP Konum Belirleme (Yeni!)
+# GeoIP - IP Geolocation
 requests>=2.31.0
 
-# Ek Araçlar (Opsiyonel)
+# Configuration
+pyyaml>=6.0.1
+
+# Utilities
 python-dateutil>=2.8.2

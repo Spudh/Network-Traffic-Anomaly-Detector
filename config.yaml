@@ -1,0 +1,73 @@
+# ============================================
+# 🔒 Digital Security Camera - Configuration
+# ============================================
+
+# Threat Detection Thresholds
+thresholds:
+  # SYN Flood (DDoS) Detection
+  syn_flood_syn_count: 100        # Minimum SYN packets to trigger alarm
+  syn_flood_ack_ratio: 0.05       # SYN/ACK ratio threshold (5%)
+
+  # Port Scanning Detection
+  port_scan_port_count: 20        # Different ports accessed
+  port_scan_time_window: 60       # Time window in seconds
+
+  # Packet Flooding Detection
+  packet_flood_count: 500         # Packets per time window
+  packet_flood_time: 1            # Time window in seconds
+
+  # DNS Amplification Detection
+  dns_amplification_threshold: 50   # DNS response packets in time window
+  dns_amplification_time: 10        # Time window in seconds
+
+  # UDP Flood Detection
+  udp_flood_count: 300             # UDP packets per time window
+  udp_flood_time: 5                # Time window in seconds
+
+# GeoIP Settings
+geoip:
+  enabled: true
+  rate_limit_seconds: 1.5         # Minimum seconds between API calls
+  max_batch_query: 10             # Max IPs to query at once
+  cache_ttl_hours: 24             # How long to cache results
+
+# Dashboard Settings
+dashboard:
+  auto_refresh_seconds: 5         # Auto-refresh interval
+  max_packet_history: 500         # Max packets to keep in memory
+  max_alerts: 100                 # Max alerts to keep
+  traffic_chart_window: 300       # Traffic chart time window (seconds)
+  top_talkers_count: 10           # Number of top talkers to show
+
+# Logging Settings
+logging:
+  level: INFO                     # DEBUG, INFO, WARNING, ERROR, CRITICAL
+  file: logs/security.log         # Log file path
+  max_file_size_mb: 10            # Max log file size before rotation
+  backup_count: 5                 # Number of backup log files
+
+# PCAP Export Settings
+pcap:
+  enabled: true
+  output_dir: captures/           # Directory for PCAP files
+  max_file_size_mb: 50            # Max PCAP file size
+
+# Alert Notifications (Future)
+notifications:
+  enabled: false
+  telegram:
+    enabled: false
+    bot_token: ""
+    chat_id: ""
+  email:
+    enabled: false
+    smtp_server: ""
+    smtp_port: 587
+    username: ""
+    password: ""
+    recipient: ""
+
+# Network Interface
+network:
+  interface: null                 # null = auto-detect (all interfaces)
+  filter: null                    # BPF filter (e.g., "tcp port 80")
