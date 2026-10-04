@@ -579,13 +579,13 @@ else:
                 showgrid=True,
                 gridcolor='rgba(51, 65, 85, 0.5)',
                 title='Time',
-                titlefont=dict(size=12)
+                title_font=dict(size=12)
             ),
             yaxis=dict(
                 showgrid=True,
                 gridcolor='rgba(51, 65, 85, 0.5)',
                 title='Packets/sec',
-                titlefont=dict(size=12)
+                title_font=dict(size=12)
             ),
             hovermode='x unified'
         )
