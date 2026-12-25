@@ -7,6 +7,7 @@ thresholds:
   # SYN Flood (DDoS) Detection
   syn_flood_syn_count: 100        # Minimum SYN packets to trigger alarm
   syn_flood_ack_ratio: 0.05       # SYN/ACK ratio threshold (5%)
+  syn_flood_time_window: 10       # SYN event window in seconds
 
   # Port Scanning Detection
   port_scan_port_count: 20        # Different ports accessed
@@ -36,6 +37,7 @@ dashboard:
   auto_refresh_seconds: 5         # Auto-refresh interval
   max_packet_history: 500         # Max packets to keep in memory
   max_alerts: 100                 # Max alerts to keep
+  alert_cooldown_seconds: 60      # Suppress duplicate alerts for the same IP/rule
   traffic_chart_window: 300       # Traffic chart time window (seconds)
   top_talkers_count: 10           # Number of top talkers to show
 
@@ -50,7 +52,7 @@ logging:
 pcap:
   enabled: true
   output_dir: captures/           # Directory for PCAP files
-  max_file_size_mb: 50            # Max PCAP file size
+  max_file_size_mb: 50            # Max in-memory packet buffer before packets are skipped
 
 # Alert Notifications (Future)
 notifications:

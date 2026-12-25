@@ -12,6 +12,7 @@ DEFAULTS = {
     'thresholds': {
         'syn_flood_syn_count': 100,
         'syn_flood_ack_ratio': 0.05,
+        'syn_flood_time_window': 10,
         'port_scan_port_count': 20,
         'port_scan_time_window': 60,
         'packet_flood_count': 500,
@@ -31,6 +32,7 @@ DEFAULTS = {
         'auto_refresh_seconds': 5,
         'max_packet_history': 500,
         'max_alerts': 100,
+        'alert_cooldown_seconds': 60,
         'traffic_chart_window': 300,
         'top_talkers_count': 10,
     },

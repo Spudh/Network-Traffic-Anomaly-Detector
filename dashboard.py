@@ -39,11 +39,6 @@ st.set_page_config(
 # Custom CSS - Modern Dark Theme
 st.markdown("""
 <style>
-    * {
-        margin: 0;
-        padding: 0;
-    }
-    
     /* Main theme colors */
     :root {
         --primary: #667eea;
@@ -303,17 +298,23 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # Session State initialization
+if 'detector' not in st.session_state:
+    st.session_state.detector = ThreatDetector(config)
 if 'sniffer' not in st.session_state:
     st.session_state.sniffer = NetworkSniffer(config)
-    st.session_state.detector = ThreatDetector(config)
     st.session_state.is_running = False
     st.session_state.sniff_thread = None
-    st.session_state.packets_history = []
-    st.session_state.threat_history = []
-    st.session_state.packet_ids = set()  # FIX: O(1) lookup for duplicate detection
 
 sniffer = st.session_state.sniffer
 detector = st.session_state.detector
+sniffer.packet_callback = detector.analyze_packet
+
+if (st.session_state.is_running and not sniffer.is_running
+        and st.session_state.sniff_thread is not None
+        and not st.session_state.sniff_thread.is_alive()):
+    st.session_state.is_running = False
+    if sniffer.last_error:
+        st.sidebar.error(sniffer.last_error)
 
 # Main header
 st.markdown('<h1 class="main-header">🔒 DIGITAL SECURITY CAMERA</h1>', unsafe_allow_html=True)
@@ -347,6 +348,8 @@ if not st.session_state.is_running:
 else:
     if st.sidebar.button("⏹️ STOP MONITORING", type="secondary", width="stretch", key="stop_btn"):
         sniffer.stop_sniffing()
+        if st.session_state.sniff_thread and st.session_state.sniff_thread.is_alive():
+            st.session_state.sniff_thread.join(timeout=1.5)
         st.session_state.is_running = False
         st.sidebar.warning("⏸️ Network sniffer stopped.")
         st.rerun()
@@ -362,6 +365,7 @@ with st.sidebar.expander("👁️ VIEW OPTIONS", expanded=False):
 # IP Management
 with st.sidebar.expander("🛡️ IP MANAGEMENT", expanded=False):
     st.markdown("### Add/Remove IPs")
+    st.caption("The app's internal list only; this does not change Windows Firewall rules.")
     ip_input = st.text_input("IP Address:", placeholder="192.168.1.1", key="ip_input")
     
     col1, col2 = st.columns(2)
@@ -382,8 +386,8 @@ with st.sidebar.expander("🛡️ IP MANAGEMENT", expanded=False):
                 st.error("Please enter an IP")
     
     st.markdown("---")
-    st.markdown(f"**Whitelisted IPs:** {len(detector.whitelist)}")
-    st.markdown(f"**Blacklisted IPs:** {len(detector.blacklist)}")
+    st.markdown(f"**Whitelisted IPs:** {len(detector.get_whitelist())}")
+    st.markdown(f"**App blacklist entries:** {len(detector.get_blacklist())}")
 
 # Settings - NOW FUNCTIONAL
 with st.sidebar.expander("⚙️ ADVANCED SETTINGS", expanded=False):
@@ -423,7 +427,7 @@ if not st.session_state.is_running:
         
         requirements = [
             "✅ Administrator privileges",
-            "✅ Python 3.8+",
+            "✅ Python 3.9+",
             "✅ Scapy library installed",
             "✅ Npcap (Windows) or WinPcap",
             "✅ Network connectivity"
@@ -443,7 +447,7 @@ if not st.session_state.is_running:
             "📊 <strong>Packet Flooding</strong> - Abnormal traffic volume",
             "🌐 <strong>DNS Amplification</strong> - DNS reflection attack",
             "📡 <strong>UDP Flood</strong> - UDP-based volumetric attack",
-            "🚫 <strong>Blacklist Blocking</strong> - IP-based protection",
+            "🚫 <strong>Blacklist tagging</strong> - App-local tracking, not firewall enforcement",
             "⏱️ <strong>Time-based Analysis</strong> - Pattern detection"
         ]
         
@@ -452,34 +456,15 @@ if not st.session_state.is_running:
 else:
     # Get statistics first
     stats = sniffer.get_statistics()
-    recent_packets = sniffer.get_recent_packets(max_count=100)
+    recent_packets = sniffer.get_recent_packets()
     bandwidth = sniffer.get_bandwidth_info()
-    
-    # Analyze recent packets (FIX: O(1) duplicate detection with set)
-    for packet in recent_packets:
-        pkt_id = f"{packet['timestamp']}_{packet['src_ip']}_{packet['dst_ip']}_{packet.get('dst_port', '')}"
-        if pkt_id not in st.session_state.packet_ids:
-            st.session_state.packet_ids.add(pkt_id)
-            threat = detector.analyze_packet(packet)
-            st.session_state.packets_history.append(packet)
-            
-            if threat:
-                st.session_state.threat_history.append(threat)
-    
-    # FIX: Limit packet history size based on config
-    if len(st.session_state.packets_history) > max_history:
-        overflow = len(st.session_state.packets_history) - max_history
-        st.session_state.packets_history = st.session_state.packets_history[overflow:]
-        # Also trim the packet_ids set (keep only recent)
-        recent_ids = set()
-        for pkt in st.session_state.packets_history[-max_history:]:
-            pid = f"{pkt['timestamp']}_{pkt['src_ip']}_{pkt['dst_ip']}_{pkt.get('dst_port', '')}"
-            recent_ids.add(pid)
-        st.session_state.packet_ids = recent_ids
+    sniffer.set_display_queue_limit(max_history)
     
     # Overall threat level
     threat_level = detector.get_threat_level()
     threat_info = detector.THREAT_LEVELS[threat_level]
+    alert_count = detector.get_alert_count()
+    blacklist_ips = set(detector.get_blacklist())
     
     # Top metrics with modern cards
     st.markdown('<h3 class="section-header">📊 Live Statistics</h3>', unsafe_allow_html=True)
@@ -496,31 +481,31 @@ else:
         },
         {
             "col": col2,
-            "label": "Packets/Sec",
-            "value": f"{len(recent_packets) // 5}" if recent_packets else "0",
+            "label": "Packets/Sec (5s avg)",
+            "value": f"{stats['packets_per_second']:.1f}",
             "icon": "⚡",
-            "delta": "Real-time"
+            "delta": "Recent captured packets"
         },
         {
             "col": col3,
-            "label": "Bandwidth",
-            "value": bandwidth['total_formatted'],
+            "label": "Captured Data",
+            "value": bandwidth['captured_formatted'],
             "icon": "📶",
-            "delta": f"↓{bandwidth['received_formatted']}"
+            "delta": "Packet sizes including headers"
         },
         {
             "col": col4,
-            "label": "Active Threats",
-            "value": len(detector.alerts),
+            "label": "Alert Events",
+            "value": alert_count,
             "icon": "🚨",
-            "delta": "High" if len(detector.alerts) > 10 else "Normal"
+            "delta": "Stored detections"
         },
         {
             "col": col5,
-            "label": "Blocked IPs",
-            "value": len(detector.blacklist),
+            "label": "App Blacklist",
+            "value": len(blacklist_ips),
             "icon": "🚫",
-            "delta": "Protected"
+            "delta": "Not firewall enforcement"
         }
     ]
     
@@ -541,7 +526,7 @@ else:
     
     threat_class = f"threat-{threat_level.lower()}"
     st.markdown(
-        f'<div class="{threat_class}">{threat_info["emoji"]} <strong>THREAT LEVEL: {threat_level}</strong><br><small>System Status: {threat_level}</small></div>',
+        f'<div class="{threat_class}">{threat_info["emoji"]} <strong>DETECTION STATUS: {threat_level}</strong><br><small>Based on configured rules and recent alerts</small></div>',
         unsafe_allow_html=True
     )
     
@@ -629,6 +614,11 @@ else:
         
         # Live Packet Stream
         st.markdown('<h3 class="section-header">🔴 Live Packet Stream</h3>', unsafe_allow_html=True)
+        if stats['dropped_display_packets']:
+            st.caption(
+                f"Display details omitted {stats['dropped_display_packets']:,} older packets to stay within the memory limit. "
+                "Aggregate counters and detection still process every captured packet."
+            )
         
         if show_raw_packets and recent_packets:
             packet_df = pd.DataFrame(recent_packets[-20:])  # Last 20 packets
@@ -664,9 +654,9 @@ else:
         if top_talkers:
             for i, talker in enumerate(top_talkers[:8]):
                 rank_emoji = ["🥇", "🥈", "🥉"][i] if i < 3 else f"#{i+1}"
-                is_blocked = talker['ip'] in detector.blacklist
-                ip_color = "#ff6b6b" if is_blocked else "#e2e8f0"
-                badge = ' <span class="danger-badge">BLOCKED</span>' if is_blocked else ""
+                is_blacklisted = talker['ip'] in blacklist_ips
+                ip_color = "#ff6b6b" if is_blacklisted else "#e2e8f0"
+                badge = ' <span class="danger-badge">APP BLACKLIST</span>' if is_blacklisted else ""
                 
                 st.markdown(f"""
                 <div class="talker-row">
@@ -682,35 +672,24 @@ else:
         
         st.markdown("<br>", unsafe_allow_html=True)
         
-        # Recent Alarms
-        st.markdown('<h3 class="section-header">🚨 Recent Threats</h3>', unsafe_allow_html=True)
-        
-        recent_alerts = detector.get_alerts(8)
-        if recent_alerts:
-            for alert in recent_alerts:
-                emoji = detector.THREAT_LEVELS[alert['level']]['emoji']
-                
-                st.markdown(f"""
-                <div class="alert-box">
-                    <div class="alert-title">{emoji} {alert['type']} - {alert['level']}</div>
-                    <div class="alert-text">
-                        🌐 <strong>{alert['ip']}</strong><br>
-                        🕐 {alert['timestamp']}<br>
-                        💬 {alert['message']}
+        if show_alerts:
+            st.markdown('<h3 class="section-header">🚨 Recent Detection Alerts</h3>', unsafe_allow_html=True)
+            recent_alerts = detector.get_alerts(8)
+            if recent_alerts:
+                for alert in recent_alerts:
+                    emoji = detector.THREAT_LEVELS[alert['level']]['emoji']
+                    st.markdown(f"""
+                    <div class="alert-box">
+                        <div class="alert-title">{emoji} {alert['type']} - {alert['level']}</div>
+                        <div class="alert-text">
+                            🌐 <strong>{alert['ip']}</strong><br>
+                            🕐 {alert['timestamp']}<br>
+                            💬 {alert['message']}
+                        </div>
                     </div>
-                </div>
-                """, unsafe_allow_html=True)
-        else:
-            st.markdown("""
-            <div style='background: linear-gradient(135deg, #0f4620 0%, #1a5e31 100%);
-                        border: 1px solid #22c55e;
-                        padding: 1.5rem;
-                        border-radius: 1rem;
-                        text-align: center;'>
-                <strong style='color: #86efac; font-size: 1.1rem;'>✅ No threats detected!</strong><br>
-                <small style='color: #6ee7b7;'>System is secure and operating normally</small>
-            </div>
-            """, unsafe_allow_html=True)
+                    """, unsafe_allow_html=True)
+            else:
+                st.info("No configured detection rule has triggered in the retained alert window.")
         
         # Suspicious IPs
         st.markdown('<h3 class="section-header">🔍 Suspicious IPs</h3>', unsafe_allow_html=True)
@@ -736,21 +715,19 @@ else:
     with col2:
         if st.button("🔄 Refresh Locations", width="stretch"):
             # Tüm public IP'leri al ve sorgula
-            all_ips = list(detector.ip_activity.keys())
+            all_ips = detector.get_ip_activity_ips()
             public_ips = [ip for ip in all_ips if is_public_ip(ip)]
             
             if public_ips:
-                st.info(f"🌍 {len(public_ips)} IP sorgulanıyor...")
+                st.info(f"🌍 Queueing lookups for up to {len(public_ips)} public IPs...")
                 batch_size = config.get('geoip', 'max_batch_query', default=10)
-                for ip in public_ips[:batch_size]:
-                    detector.get_ip_location(ip)
-                time.sleep(2)
-                st.rerun()
+                queued = sum(detector.queue_ip_location(ip) for ip in public_ips[:batch_size])
+                st.success(f"Queued {queued} new GeoIP lookups. Results appear as they complete.")
             else:
                 st.warning("⚠️ Public IP bulunamadı")
     
     with col3:
-        public_count = sum(is_public_ip(ip) for ip in detector.ip_activity)
+        public_count = sum(is_public_ip(ip) for ip in detector.get_ip_activity_ips())
         st.metric("Public IPs", public_count)
     
     ip_locations = detector.get_all_ip_locations()
@@ -762,17 +739,17 @@ else:
         if not map_df.empty:
             # Tehdit durumuna göre renklendirme
             map_df['status'] = map_df['ip'].apply(
-                lambda x: '🚫 BLOCKED' if x in detector.blacklist else '✅ Active'
+                lambda x: '🚫 App blacklist' if x in blacklist_ips else '✅ Observed'
             )
             map_df['color'] = map_df['ip'].apply(
-                lambda x: '#ff6b6b' if x in detector.blacklist else '#667eea'
+                lambda x: '#ff6b6b' if x in blacklist_ips else '#667eea'
             )
             
             # Plotly scatter_geo haritası
             fig = go.Figure()
             
             # Active IPs (mavi)
-            active = map_df[~map_df['ip'].isin(detector.blacklist)]
+            active = map_df[~map_df['ip'].isin(blacklist_ips)]
             if not active.empty:
                 fig.add_trace(go.Scattergeo(
                     lon=active['longitude'],
@@ -787,19 +764,19 @@ else:
                     hovertemplate='%{text}<extra></extra>'
                 ))
             
-            # Blocked IPs (kırmızı)
-            blocked = map_df[map_df['ip'].isin(detector.blacklist)]
-            if not blocked.empty:
+            # Red markers indicate app-local blacklist entries, not firewall blocks.
+            blacklisted = map_df[map_df['ip'].isin(blacklist_ips)]
+            if not blacklisted.empty:
                 fig.add_trace(go.Scattergeo(
-                    lon=blocked['longitude'],
-                    lat=blocked['latitude'],
-                    text=blocked.apply(
+                    lon=blacklisted['longitude'],
+                    lat=blacklisted['latitude'],
+                    text=blacklisted.apply(
                         lambda r: f"<b>{r['ip']}</b><br>{r['city']}, {r['country']}<br>Status: {r['status']}", 
                         axis=1
                     ),
                     mode='markers',
                     marker=dict(size=15, color='#ff6b6b', symbol='x', line=dict(width=2, color='white')),
-                    name='Blocked IPs',
+                    name='App blacklist',
                     hovertemplate='%{text}<extra></extra>'
                 ))
             
@@ -826,11 +803,11 @@ else:
             # İstatistikler
             col1, col2, col3 = st.columns(3)
             with col1:
-                st.metric("📍 Unique Locations", len(map_df))
+                st.metric("📍 Located IPs", len(map_df))
             with col2:
                 st.metric("🌏 Countries", map_df['country'].nunique())
             with col3:
-                st.metric("🚫 Blocked", len(blocked) if not blocked.empty else 0)
+                st.metric("🚫 App blacklist", len(blacklisted))
         else:
             st.info("⏳ Waiting for geolocation data...")
     else:
@@ -845,26 +822,27 @@ else:
     st.divider()
     
     # Blacklist Table
-    st.markdown('<h3 class="section-header">🚫 Blocked IPs (Blacklist)</h3>', unsafe_allow_html=True)
+    st.markdown('<h3 class="section-header">🚫 App Blacklist</h3>', unsafe_allow_html=True)
     
-    if detector.blacklist:
+    blacklist_ips = detector.get_blacklist()
+    if blacklist_ips:
         blacklist_df = pd.DataFrame(
-            [{'IP Address': ip, 'Status': '🚫 BLOCKED'} for ip in list(detector.blacklist)[:10]]
+            [{'IP Address': ip, 'Status': '🚫 APP BLACKLIST'} for ip in blacklist_ips[:10]]
         )
         st.dataframe(blacklist_df, width="stretch", hide_index=True)
         
         col1, col2, col3 = st.columns(3)
         with col1:
             if st.button("🗑️ CLEAR BLACKLIST", width="stretch"):
-                detector.blacklist.clear()
+                detector.clear_blacklist()
                 st.success("✅ Blacklist cleared!")
                 st.rerun()
         
         with col2:
-            st.metric("Total Blocked", len(detector.blacklist))
+            st.metric("App blacklist entries", len(blacklist_ips))
         
         with col3:
-            st.metric("Shown", min(10, len(detector.blacklist)))
+            st.metric("Shown", min(10, len(blacklist_ips)))
     else:
         st.markdown("""
         <div style='background: linear-gradient(135deg, #0f4620 0%, #1a5e31 100%);
@@ -873,7 +851,7 @@ else:
                     border-radius: 1rem;
                     text-align: center;'>
             <p style='color: #86efac; font-weight: bold;'>✅ Blacklist is empty</p>
-            <small style='color: #6ee7b7;'>No IPs have been blocked yet</small>
+            <small style='color: #6ee7b7;'>No IPs are on the app's internal list</small>
         </div>
         """, unsafe_allow_html=True)
     
@@ -890,11 +868,28 @@ else:
     
     with col2:
         if st.button("💾 EXPORT PCAP", width="stretch"):
+            dropped_before_export = sniffer.get_pcap_status()['dropped_since_export']
             pcap_file = sniffer.export_pcap()
             if pcap_file:
                 st.success(f"✅ PCAP saved: {pcap_file}")
+                if dropped_before_export:
+                    st.warning(
+                        f"This file omits {dropped_before_export:,} packets skipped at the PCAP memory cap."
+                    )
             else:
                 st.warning("⚠️ No packets to export or PCAP disabled")
+        pcap_status = sniffer.get_pcap_status()
+        if pcap_status['enabled'] and pcap_status['dropped_since_export']:
+            st.warning(
+                f"PCAP memory cap reached; {pcap_status['dropped_since_export']:,} packets since the last export were not buffered."
+            )
+        elif pcap_status['enabled']:
+            st.caption(
+                f"PCAP buffer: {pcap_status['buffered_formatted']} / "
+                f"{sniffer._format_bytes(pcap_status['max_bytes'])}"
+            )
+        else:
+            st.caption("PCAP capture is disabled in config.yaml.")
     
     with col3:
         if st.button("🧹 CLEAN OLD DATA", width="stretch"):

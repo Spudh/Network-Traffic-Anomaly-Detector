@@ -2,7 +2,7 @@
 
 **Real-Time Network Traffic Monitoring and Cyber Attack Detection System**
 
-This project is a security system that monitors all network packets entering/leaving your computer and automatically detects cyber attacks.
+This educational prototype passively observes authorized network traffic and flags patterns that may deserve investigation. Its heuristic alerts are not proof of an attack and it does not block traffic in the operating system firewall.
 
 ---
 
@@ -14,24 +14,24 @@ This project is a security system that monitors all network packets entering/lea
 - Protocol detection (TCP/UDP/ICMP/DNS)
 - Port number monitoring
 - TCP Flag analysis (SYN, ACK, FIN, RST)
-- **📶 Bandwidth monitoring** (bytes in/out tracking)
+- **📶 Captured traffic volume** (captured IP packet sizes; not a full interface bandwidth measurement)
 - **🏆 Top Talkers** tracking (most active IPs)
 - **📈 Traffic rate history** (packets/sec over time)
 - **💾 PCAP export** support (Wireshark compatible)
 
 ### ✅ Module B: The Brain (Threat Detection Engine)
-- **SYN Flood (DDoS)** attack detection
-- **Port Scanning** attack detection
-- **Packet Flooding** detection
-- **🌐 DNS Amplification** attack detection *(NEW)*
-- **📡 UDP Flood** attack detection *(NEW)*
-- Automatic IP blacklist/whitelist management
+- **SYN burst** heuristic
+- **Port scan pattern** heuristic
+- **High packet volume** heuristic
+- **🌐 DNS response burst** heuristic *(not proof of amplification)*
+- **📡 UDP packet burst** heuristic
+- App-local IP allowlist/blacklist labels (no firewall changes)
 - Time-based threat analysis
 - **⚙️ Configurable sensitivity** (slider-adjustable thresholds)
 
 ### ✅ Module C: The Dashboard (Admin Panel)
 - **Streamlit** based modern web interface
-- Live packet counter with bandwidth stats
+- Live packet counter with captured-byte stats
 - Threat level indicator (Green/Yellow/Orange/Red)
 - Protocol distribution pie chart
 - **📈 Traffic over time chart** *(NEW)*
@@ -125,10 +125,10 @@ python detector.py
 
 #### 📊 Metrics
 - **Total Packets**: Total number of captured packets
-- **Packets/Second**: Current traffic speed
-- **Bandwidth**: Total data transferred (auto-formatted KB/MB/GB)
-- **Active Alarms**: Number of detected threats
-- **Blacklist**: Number of blocked IPs
+- **Packets/Second**: Average captured packets per second over the last 5 seconds
+- **Captured Data**: Sum of packet lengths reported by Scapy, including headers; not sent/received interface bandwidth
+- **Alert Events**: Stored rule matches, deduplicated during a configurable cooldown
+- **App Blacklist**: IPs tagged inside this app only; no operating-system firewall rule is applied
 
 #### 📈 Traffic Over Time (NEW!)
 - **Real-time line chart** showing packets/second over time
@@ -137,36 +137,38 @@ python detector.py
 - Helps identify **traffic spikes** visually
 
 #### 🏆 Top Talkers (NEW!)
-- **Ranked list** of most active IP addresses
-- **Packet count and bandwidth** per IP
-- **Visual indicators** for blocked IPs
+- **Ranked list** of source IPs observed during the current session
+- **Packet count and captured IP packet bytes** per source IP
+- **Visual indicators** for app-local blacklist entries
 - Gold/Silver/Bronze medals for top 3
 
 #### 🌍 Global Threat Map
-- **Interactive world map** showing real-time IP geolocation
-- **Color-coded markers**: Blue for active IPs, Red for blocked threats
+- **Interactive map** of approximate GeoIP provider locations for observed public source IPs
+- **Color-coded markers**: Blue for observed IPs, Red for app-local blacklist entries
 - **Hover details**: IP address, city, country information
-- **Statistics**: Unique locations, country count, blocked IPs
+- **Statistics**: Located IP records, country count, app-local blacklist entries
+- GeoIP results are estimates and may point to a provider, VPN, or CDN location rather than a device's physical location
 
 #### 🎨 Threat Levels
-- 🟢 **SAFE**: Normal traffic
-- 🟡 **SUSPICIOUS**: Abnormal activity
-- 🟠 **DANGER**: Port scanning or DNS amplification detected
-- 🔴 **CRITICAL**: DDoS attack underway
+- 🟢 **SAFE**: No configured rule has recently triggered; this is not a security guarantee
+- 🟡 **SUSPICIOUS**: A traffic-volume heuristic triggered
+- 🟠 **DANGER**: A port-scan heuristic triggered
+- 🔴 **CRITICAL**: A SYN-pattern heuristic triggered; it is not confirmation of a DDoS
 
 #### 🚨 Alarm System
-Real-time detected threats:
-- **SYN Flood**: Excessive SYN packet transmission (DDoS indicator)
-- **Port Scanning**: Sequential connection attempts to multiple ports
-- **Packet Flooding**: Abnormally high packet traffic
-- **DNS Amplification**: Reflected DNS traffic flooding *(NEW)*
-- **UDP Flood**: Volumetric UDP-based attack *(NEW)*
+Real-time heuristic alerts:
+- **SYN pattern**: Initial SYN volume and ACK ratio within the configured event window
+- **Port scan pattern**: Distinct destination ports within the configured event window
+- **Packet volume**: Packets from one source within the configured event window
+- **DNS response volume**: DNS replies from one source; amplification cannot be confirmed from count alone
+- **UDP volume**: UDP packets from one source within the configured event window
 
 #### ⚙️ Advanced Settings
 - **Alert Sensitivity** (1-10): Controls detection thresholds
   - Higher = more sensitive (catches smaller anomalies)
   - Lower = less false positives
 - **Max History Size**: Controls memory usage
+  - Caps only the packet-detail display queue; aggregate counters and detection still process each captured packet
 
 ---
 
@@ -177,6 +179,7 @@ All settings are managed through `config.yaml`:
 ```yaml
 thresholds:
   syn_flood_syn_count: 100
+  syn_flood_time_window: 10
   port_scan_port_count: 20
   udp_flood_count: 300
   dns_amplification_threshold: 50
@@ -184,6 +187,7 @@ thresholds:
 dashboard:
   auto_refresh_seconds: 5
   max_packet_history: 500
+  alert_cooldown_seconds: 60
 
 logging:
   level: INFO
@@ -196,36 +200,12 @@ pcap:
 
 ---
 
-## 🧪 Test Scenarios
+## 🧪 Tests
 
-### Scenario 1: Normal Traffic
-```python
-python detector.py
-# Normal internet traffic simulation
-```
+Run the offline regression suite without capturing live traffic or calling GeoIP services:
 
-### Scenario 2: SYN Flood Attack
-```python
-# Run the test scenario in detector.py
-# 150 SYN packets are sent, alarm is triggered
-```
-
-### Scenario 3: Port Scanning
-```python
-# Sequential connection attempts to 25 different ports
-# Port scanning alarm is triggered
-```
-
-### Scenario 4: DNS Amplification (NEW)
-```python
-# 60 DNS response packets from single source
-# DNS amplification alarm is triggered
-```
-
-### Scenario 5: UDP Flood (NEW)
-```python
-# 350 UDP packets in rapid succession
-# UDP flood alarm is triggered
+```powershell
+python -m unittest discover -s tests -v
 ```
 
 ---
@@ -293,7 +273,7 @@ Unauthorized network monitoring is a **crime** in most countries. Accept legal r
 - [ ] **ARP Spoofing** detection
 - [ ] **Multi-network** support (Multiple network adapters)
 - [ ] **Persistent storage** (SQLite database)
-- [ ] **Unit tests** (pytest)
+- [x] **Offline regression tests** (unittest)
 - [ ] **Docker** support
 
 ---
@@ -314,26 +294,26 @@ Unauthorized network monitoring is a **crime** in most countries. Accept legal r
 
 #### SYN Flood Detection
 ```python
-IF (SYN_count > threshold) AND (ACK_ratio < 5%):
-    ALARM = "DDoS Attack!"
+IF (initial_SYN_count_in_window >= threshold) AND (ACK_ratio_in_window < configured_ratio):
+  ALERT = "Possible SYN flood pattern"
 ```
 
 #### Port Scanning Detection
 ```python
-IF (different_port_count > 20) AND (time < 60 seconds):
-    ALARM = "Port Scanning!"
+IF (distinct_destination_ports_in_window >= threshold):
+  ALERT = "Possible port scan pattern"
 ```
 
 #### DNS Amplification Detection
 ```python
-IF (DNS_response_count > 50) AND (time < 10 seconds):
-    ALARM = "DNS Amplification!"
+IF (DNS_response_count_in_window >= threshold):
+  ALERT = "Unusual DNS response volume"
 ```
 
 #### UDP Flood Detection
 ```python
-IF (UDP_count > 300) AND (time < 5 seconds):
-    ALARM = "UDP Flood!"
+IF (UDP_packet_count_in_window >= threshold):
+  ALERT = "Unusual UDP packet volume"
 ```
 
 ---
