@@ -44,6 +44,7 @@ if 'session_store' not in st.session_state:
 
 def build_session_summary(sniffer, detector):
     stats = sniffer.get_statistics()
+    session_ips = detector.get_ip_activity_ips()
     return {
         'packet_count': stats['total_packets'],
         'captured_bytes': stats['bytes_captured'],
@@ -53,7 +54,7 @@ def build_session_summary(sniffer, detector):
         'threat_level': detector.get_threat_level(),
         'alerts': detector.get_alerts(50),
         'app_blacklist': detector.get_blacklist(),
-        'locations': detector.get_all_ip_locations(),
+        'locations': detector.get_ip_locations_for(session_ips),
         'dropped_display_packets': stats['dropped_display_packets'],
     }
 
@@ -797,7 +798,7 @@ else:
         public_count = sum(is_public_ip(ip) for ip in detector.get_ip_activity_ips())
         st.metric("Public IPs", public_count)
     
-    ip_locations = detector.get_all_ip_locations()
+    ip_locations = detector.get_ip_locations_for(detector.get_ip_activity_ips())
     
     if ip_locations and len(ip_locations) > 0:
         map_df = pd.DataFrame(ip_locations)
@@ -1075,6 +1076,9 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # Auto refresh
-if auto_refresh and st.session_state.is_running:
+if st.session_state.is_stopping:
+    time.sleep(0.25)
+    st.rerun()
+elif auto_refresh and st.session_state.is_running:
     time.sleep(config.get('dashboard', 'auto_refresh_seconds', default=5))
     st.rerun()
