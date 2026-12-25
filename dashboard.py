@@ -22,7 +22,7 @@ from datetime import datetime
 import threading
 import time
 from sniffer import NetworkSniffer
-from detector import ThreatDetector
+from detector import ThreatDetector, is_public_ip
 from config_manager import Config, setup_logging
 
 # Load configuration
@@ -332,7 +332,7 @@ st.sidebar.divider()
 
 # Start/Stop buttons
 if not st.session_state.is_running:
-    if st.sidebar.button("▶️ START MONITORING", type="primary", use_container_width=True, key="start_btn"):
+    if st.sidebar.button("▶️ START MONITORING", type="primary", width="stretch", key="start_btn"):
         st.session_state.is_running = True
         
         # Start sniffer in background
@@ -345,7 +345,7 @@ if not st.session_state.is_running:
         st.sidebar.success("✅ Network sniffer started!")
         st.rerun()
 else:
-    if st.sidebar.button("⏹️ STOP MONITORING", type="secondary", use_container_width=True, key="stop_btn"):
+    if st.sidebar.button("⏹️ STOP MONITORING", type="secondary", width="stretch", key="stop_btn"):
         sniffer.stop_sniffing()
         st.session_state.is_running = False
         st.sidebar.warning("⏸️ Network sniffer stopped.")
@@ -366,7 +366,7 @@ with st.sidebar.expander("🛡️ IP MANAGEMENT", expanded=False):
     
     col1, col2 = st.columns(2)
     with col1:
-        if st.button("✅ WHITELIST", use_container_width=True, key="btn_whitelist"):
+        if st.button("✅ WHITELIST", width="stretch", key="btn_whitelist"):
             if ip_input:
                 detector.add_to_whitelist(ip_input)
                 st.success(f"✅ {ip_input} whitelisted")
@@ -374,7 +374,7 @@ with st.sidebar.expander("🛡️ IP MANAGEMENT", expanded=False):
                 st.error("Please enter an IP")
     
     with col2:
-        if st.button("🚫 BLACKLIST", use_container_width=True, key="btn_blacklist"):
+        if st.button("🚫 BLACKLIST", width="stretch", key="btn_blacklist"):
             if ip_input:
                 detector.add_to_blacklist(ip_input, "Manual blocking")
                 st.success(f"🚫 {ip_input} blacklisted")
@@ -590,7 +590,7 @@ else:
             hovermode='x unified'
         )
         
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
     else:
         st.info("⏳ Collecting traffic data... Chart will appear in a few seconds.")
     
@@ -623,7 +623,7 @@ else:
                 height=400
             )
             fig.update_traces(textposition='inside', textinfo='percent+label', textfont=dict(color='white'))
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
         else:
             st.info("⏳ Waiting for network data...")
         
@@ -635,7 +635,7 @@ else:
             display_cols = [c for c in ['timestamp', 'src_ip', 'dst_ip', 'protocol', 'dst_port', 'length'] if c in packet_df.columns]
             st.dataframe(
                 packet_df[display_cols],
-                use_container_width=True,
+                width="stretch",
                 hide_index=True
             )
             st.caption(f"Showing last 20 packets (Total: {len(recent_packets)})")
@@ -734,10 +734,10 @@ else:
     # Manuel refresh butonu
     col1, col2, col3 = st.columns([2, 1, 1])
     with col2:
-        if st.button("🔄 Refresh Locations", use_container_width=True):
+        if st.button("🔄 Refresh Locations", width="stretch"):
             # Tüm public IP'leri al ve sorgula
             all_ips = list(detector.ip_activity.keys())
-            public_ips = [ip for ip in all_ips if not (ip.startswith(('192.168.', '10.', '172.')) or ip in ['127.0.0.1', '::1'])]
+            public_ips = [ip for ip in all_ips if is_public_ip(ip)]
             
             if public_ips:
                 st.info(f"🌍 {len(public_ips)} IP sorgulanıyor...")
@@ -750,8 +750,7 @@ else:
                 st.warning("⚠️ Public IP bulunamadı")
     
     with col3:
-        public_count = len([ip for ip in detector.ip_activity.keys() 
-                           if not (ip.startswith(('192.168.', '10.', '172.')) or ip in ['127.0.0.1', '::1'])])
+        public_count = sum(is_public_ip(ip) for ip in detector.ip_activity)
         st.metric("Public IPs", public_count)
     
     ip_locations = detector.get_all_ip_locations()
@@ -822,7 +821,7 @@ else:
                 legend=dict(bgcolor='rgba(30,41,59,0.8)', bordercolor='#334155', borderwidth=1)
             )
             
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
             
             # İstatistikler
             col1, col2, col3 = st.columns(3)
@@ -852,11 +851,11 @@ else:
         blacklist_df = pd.DataFrame(
             [{'IP Address': ip, 'Status': '🚫 BLOCKED'} for ip in list(detector.blacklist)[:10]]
         )
-        st.dataframe(blacklist_df, use_container_width=True, hide_index=True)
+        st.dataframe(blacklist_df, width="stretch", hide_index=True)
         
         col1, col2, col3 = st.columns(3)
         with col1:
-            if st.button("🗑️ CLEAR BLACKLIST", use_container_width=True):
+            if st.button("🗑️ CLEAR BLACKLIST", width="stretch"):
                 detector.blacklist.clear()
                 st.success("✅ Blacklist cleared!")
                 st.rerun()
@@ -885,12 +884,12 @@ else:
     col1, col2, col3, col4 = st.columns(4)
     
     with col1:
-        if st.button("📄 DOWNLOAD REPORT", use_container_width=True):
+        if st.button("📄 DOWNLOAD REPORT", width="stretch"):
             detector.export_report("security_report.json")
             st.success("✅ Report saved as 'security_report.json'!")
     
     with col2:
-        if st.button("💾 EXPORT PCAP", use_container_width=True):
+        if st.button("💾 EXPORT PCAP", width="stretch"):
             pcap_file = sniffer.export_pcap()
             if pcap_file:
                 st.success(f"✅ PCAP saved: {pcap_file}")
@@ -898,12 +897,12 @@ else:
                 st.warning("⚠️ No packets to export or PCAP disabled")
     
     with col3:
-        if st.button("🧹 CLEAN OLD DATA", use_container_width=True):
+        if st.button("🧹 CLEAN OLD DATA", width="stretch"):
             detector.clear_old_data(hours=1)
             st.success("✅ Deleted data older than 1 hour!")
     
     with col4:
-        if st.button("📊 REFRESH STATS", use_container_width=True):
+        if st.button("📊 REFRESH STATS", width="stretch"):
             st.rerun()
 
 # Footer
