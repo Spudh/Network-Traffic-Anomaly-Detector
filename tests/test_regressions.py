@@ -33,6 +33,21 @@ class RegressionTests(unittest.TestCase):
         self.assertFalse(is_public_ip('192.168.1.1'))
         self.assertFalse(is_public_ip('not-an-ip'))
 
+    def test_geoip_map_locations_can_be_scoped_to_current_session(self):
+        detector = ThreatDetector(self.config)
+        detector.ip_locations.update({
+            '8.8.8.8': {'ip': '8.8.8.8', 'latitude': 1.0, 'longitude': 1.0},
+            '1.1.1.1': {'ip': '1.1.1.1', 'latitude': 2.0, 'longitude': 2.0},
+        })
+        detector.ip_location_cache_times.update({
+            '8.8.8.8': time.time(),
+            '1.1.1.1': time.time(),
+        })
+
+        locations = detector.get_ip_locations_for(['8.8.8.8'])
+
+        self.assertEqual([location['ip'] for location in locations], ['8.8.8.8'])
+
     def test_sniffer_preserves_dns_query_response_flag(self):
         sniffer = NetworkSniffer(self.config)
         query = IP(src='192.0.2.10', dst='8.8.8.8') / UDP(sport=53000, dport=53) / DNS(qr=0)
@@ -79,6 +94,19 @@ class RegressionTests(unittest.TestCase):
 
         self.assertEqual(errors, [])
         self.assertEqual(len(detector.get_ip_activity_ips()), 200)
+
+    def test_detector_session_reset_preserves_user_ip_lists(self):
+        detector = ThreatDetector(self.config)
+        detector.add_to_blacklist('192.0.2.20', 'Manual block')
+        detector.add_to_whitelist('192.0.2.21')
+        detector.analyze_packet({'src_ip': '198.51.100.20', 'protocol': 'UDP', 'flags': None})
+
+        detector.reset_session()
+
+        self.assertIn('192.0.2.20', detector.get_blacklist())
+        self.assertIn('192.0.2.21', detector.get_whitelist())
+        self.assertEqual(detector.get_ip_activity_ips(), [])
+        self.assertEqual(detector.get_alert_count(), 0)
 
     def test_concurrent_geoip_calls_respect_request_spacing(self):
         self.config._config['geoip']['rate_limit_seconds'] = 0.05
@@ -289,8 +317,8 @@ class RegressionTests(unittest.TestCase):
                 IP(src='192.0.2.10', dst='8.8.8.8') / UDP(sport=53000, dport=53)
             )
             packet_seen.set()
-            while sniffer.is_running:
-                time.sleep(0.005)
+            time.sleep(1.8)
+            sniffer.is_running = False
 
         sniffer.start_sniffing = fake_capture
         start_button = next(button for button in app.sidebar.button if button.key == 'start_btn')

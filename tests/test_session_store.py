@@ -1,6 +1,8 @@
 import copy
+import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from config_manager import Config, DEFAULTS
 from session_store import SessionStore
@@ -65,15 +67,16 @@ class SessionStoreTests(unittest.TestCase):
             'protocol': 'UDP',
             'length': 64,
         }
-        for _ in range(3):
-            self.store.record_packet(session_id, packet)
+        for last_octet in range(1, 4):
+            self.store.record_packet(session_id, {**packet, 'src_ip': f'192.0.2.{last_octet}'})
         self.store.finish_session(session_id, {'packet_count': 3, 'captured_bytes': 192})
 
         saved = self.store.get_session(session_id)
         self.assertEqual(saved['packet_count'], 3)
         self.assertEqual(saved['stored_packet_events'], 2)
         self.assertEqual(saved['dropped_packet_events'], 1)
-        self.assertEqual(len(self.store.get_packet_events(session_id)), 2)
+        retained = self.store.get_packet_events(session_id)
+        self.assertEqual([event['src_ip'] for event in retained], ['192.0.2.3', '192.0.2.2'])
 
     def test_unfinished_session_is_marked_interrupted_after_reopen(self):
         session_id = self.store.start_session()
@@ -84,6 +87,21 @@ class SessionStoreTests(unittest.TestCase):
             self.assertEqual(reopened.get_session(session_id)['status'], 'interrupted')
         finally:
             reopened.close()
+
+    def test_writer_start_failure_is_counted_without_hanging_finish(self):
+        session_id = self.store.start_session()
+        packet = {
+            'src_ip': '192.0.2.10',
+            'dst_ip': '8.8.8.8',
+            'protocol': 'UDP',
+            'length': 64,
+        }
+
+        with patch.object(self.store, '_connect', side_effect=sqlite3.OperationalError('database unavailable')):
+            self.assertFalse(self.store.record_packet(session_id, packet))
+
+        self.store.finish_session(session_id, {'packet_count': 1, 'captured_bytes': 64})
+        self.assertEqual(self.store.get_session(session_id)['dropped_packet_events'], 1)
 
 
 if __name__ == '__main__':

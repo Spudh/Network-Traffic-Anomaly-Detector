@@ -38,7 +38,11 @@ class SessionStore:
         atexit.register(self.close)
 
     def _connect(self):
-        connection = sqlite3.connect(self.database_path, timeout=30)
+        connection = sqlite3.connect(
+            self.database_path,
+            timeout=30,
+            check_same_thread=False
+        )
         connection.row_factory = sqlite3.Row
         connection.execute('PRAGMA foreign_keys = ON')
         connection.execute('PRAGMA busy_timeout = 30000')
@@ -111,13 +115,29 @@ class SessionStore:
             if self._closed:
                 raise RuntimeError('Session store is closed')
             if self._worker is None:
-                self._worker = threading.Thread(target=self._writer_loop, daemon=True)
-                self._worker.start()
+                connection = self._connect()
+                worker = threading.Thread(
+                    target=self._writer_loop,
+                    args=(connection,),
+                    daemon=True
+                )
+                try:
+                    worker.start()
+                except Exception:
+                    connection.close()
+                    raise
+                self._worker = worker
 
     def record_packet(self, session_id, packet_info):
         if session_id is None or self._closed:
             return False
-        self._ensure_worker()
+        try:
+            self._ensure_worker()
+        except Exception:
+            logger.exception('Could not start the session database writer')
+            with self._queue_dropped_lock:
+                self._queue_dropped[session_id] += 1
+            return False
         flags = packet_info.get('flags')
         event = (
             session_id,
@@ -139,8 +159,7 @@ class SessionStore:
                 self._queue_dropped[session_id] += 1
             return False
 
-    def _writer_loop(self):
-        connection = self._connect()
+    def _writer_loop(self, connection):
         try:
             while True:
                 first = self._write_queue.get()
@@ -187,16 +206,23 @@ class SessionStore:
             ).fetchone()
             if session is None:
                 continue
-            remaining = max(0, self.max_packet_events - session['stored_packet_events'])
-            stored = events[:remaining]
-            dropped = len(events) - len(stored)
-            if stored:
-                connection.executemany("""
-                    INSERT INTO packet_events (
-                        session_id, captured_at, src_ip, dst_ip, protocol,
-                        src_port, dst_port, tcp_flags, packet_length, dns_is_response
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, stored)
+            previous_count = session['stored_packet_events']
+            new_count = previous_count + len(events)
+            dropped = max(0, new_count - self.max_packet_events)
+            connection.executemany("""
+                INSERT INTO packet_events (
+                    session_id, captured_at, src_ip, dst_ip, protocol,
+                    src_port, dst_port, tcp_flags, packet_length, dns_is_response
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, events)
+            if dropped:
+                connection.execute("""
+                    DELETE FROM packet_events
+                    WHERE id IN (
+                        SELECT id FROM packet_events
+                        WHERE session_id = ? ORDER BY id ASC LIMIT ?
+                    )
+                """, (session_id, dropped))
             connection.execute("""
                 UPDATE sessions
                 SET packet_count = packet_count + ?,
@@ -207,7 +233,7 @@ class SessionStore:
             """, (
                 len(events),
                 sum(event[8] for event in events),
-                len(stored),
+                min(self.max_packet_events, new_count) - previous_count,
                 dropped,
                 session_id,
             ))

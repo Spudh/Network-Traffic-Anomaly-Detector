@@ -118,7 +118,6 @@ class ThreatDetector:
         """Clear session-specific alerts and activity before a new capture run."""
         with self.activity_lock:
             self.alerts.clear()
-            self.blacklist.clear()
             self.ip_activity.clear()
             self._last_alert_times.clear()
 
@@ -586,6 +585,10 @@ class ThreatDetector:
                 self.ip_location_cache_times.pop(ip, None)
                 self.ip_locations.pop(ip, None)
             return list(self.ip_locations.values())
+
+    def get_ip_locations_for(self, ips):
+        ip_set = set(ips)
+        return [location for location in self.get_all_ip_locations() if location['ip'] in ip_set]
     
     def get_threat_level(self):
         """
