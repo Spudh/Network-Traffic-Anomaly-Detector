@@ -249,6 +249,66 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(chart_spec['data'][0]['type'], 'pie')
         self.assertEqual(chart_spec['data'][0]['labels'], ['UDP'])
 
+    def test_dashboard_shows_a_persisted_stopped_session(self):
+        dashboard_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'dashboard.py')
+        app = AppTest.from_file(dashboard_path).run()
+        store = app.session_state['session_store']
+        session_id = store.start_session()
+        sniffer = app.session_state['sniffer']
+        sniffer.storage_session_id = session_id
+        sniffer.packet_handler(
+            IP(src='192.0.2.10', dst='8.8.8.8') / UDP(sport=53000, dport=53)
+        )
+        stats = sniffer.get_statistics()
+        store.finish_session(session_id, {
+            'packet_count': stats['total_packets'],
+            'captured_bytes': stats['bytes_captured'],
+            'protocol_stats': stats['protocol_stats'],
+            'top_talkers': sniffer.get_top_talkers(),
+            'alerts': [],
+        })
+
+        app.session_state['is_running'] = False
+        app.run()
+
+        self.assertFalse(app.exception)
+        self.assertIn(session_id, [item['id'] for item in store.list_sessions()])
+        self.assertTrue(any('Recent Packet Metadata' in item.value for item in app.markdown))
+        store.delete_session(session_id)
+
+    def test_dashboard_start_stop_saves_the_capture_session(self):
+        dashboard_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'dashboard.py')
+        app = AppTest.from_file(dashboard_path).run()
+        app.session_state['auto_refresh'] = False
+        sniffer = app.session_state['sniffer']
+        packet_seen = threading.Event()
+
+        def fake_capture(**kwargs):
+            sniffer.is_running = True
+            sniffer.packet_handler(
+                IP(src='192.0.2.10', dst='8.8.8.8') / UDP(sport=53000, dport=53)
+            )
+            packet_seen.set()
+            while sniffer.is_running:
+                time.sleep(0.005)
+
+        sniffer.start_sniffing = fake_capture
+        start_button = next(button for button in app.sidebar.button if button.key == 'start_btn')
+        start_button.click().run()
+        self.assertTrue(packet_seen.wait(timeout=1))
+        session_id = app.session_state['current_session_id']
+
+        stop_button = next(button for button in app.sidebar.button if button.key == 'stop_btn')
+        stop_button.click().run()
+
+        saved = app.session_state['session_store'].get_session(session_id)
+        events = app.session_state['session_store'].get_packet_events(session_id)
+        self.assertFalse(app.exception)
+        self.assertEqual(saved['status'], 'stopped')
+        self.assertEqual(saved['packet_count'], 1)
+        self.assertEqual(events[0]['protocol'], 'UDP')
+        app.session_state['session_store'].delete_session(session_id)
+
     def test_packet_rate_is_reported_from_recent_packets(self):
         sniffer = NetworkSniffer(self.config)
         packet = IP(src='192.0.2.10', dst='8.8.8.8') / UDP(sport=53000, dport=53)

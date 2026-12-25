@@ -16,6 +16,11 @@ captures/
 # Reports
 security_report.json
 
+# Local session database
+data/*.sqlite3
+data/*.sqlite3-*
+data/*.db
+
 # IDE
 .vscode/
 .idea/

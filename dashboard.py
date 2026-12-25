@@ -14,6 +14,8 @@ Features:
 - Configurable alert sensitivity
 """
 
+import csv
+import io
 import streamlit as st
 import pandas as pd
 import plotly.express as px
@@ -24,9 +26,36 @@ import time
 from sniffer import NetworkSniffer
 from detector import ThreatDetector, is_public_ip
 from config_manager import Config, setup_logging
+from session_store import SessionStore
 
 # Load configuration
 config = Config()
+
+
+@st.cache_resource
+def get_session_store():
+    return SessionStore(config)
+
+
+session_store = get_session_store()
+if 'session_store' not in st.session_state:
+    st.session_state.session_store = session_store
+
+
+def build_session_summary(sniffer, detector):
+    stats = sniffer.get_statistics()
+    return {
+        'packet_count': stats['total_packets'],
+        'captured_bytes': stats['bytes_captured'],
+        'packets_per_second_at_stop': stats['packets_per_second'],
+        'protocol_stats': stats['protocol_stats'],
+        'top_talkers': sniffer.get_top_talkers(config.get('dashboard', 'top_talkers_count', default=10)),
+        'threat_level': detector.get_threat_level(),
+        'alerts': detector.get_alerts(50),
+        'app_blacklist': detector.get_blacklist(),
+        'locations': detector.get_all_ip_locations(),
+        'dropped_display_packets': stats['dropped_display_packets'],
+    }
 
 # Page configuration
 st.set_page_config(
@@ -304,15 +333,33 @@ if 'sniffer' not in st.session_state:
     st.session_state.sniffer = NetworkSniffer(config)
     st.session_state.is_running = False
     st.session_state.sniff_thread = None
+if 'current_session_id' not in st.session_state:
+    st.session_state.current_session_id = None
+if 'is_stopping' not in st.session_state:
+    st.session_state.is_stopping = False
 
 sniffer = st.session_state.sniffer
 detector = st.session_state.detector
 sniffer.packet_callback = detector.analyze_packet
+sniffer.packet_storage_callback = session_store.record_packet
+
+
+def finish_current_session(status):
+    session_id = st.session_state.current_session_id
+    if session_id is None:
+        return
+    session_store.finish_session(session_id, build_session_summary(sniffer, detector), status=status)
+    sniffer.storage_session_id = None
+    st.session_state.current_session_id = None
+    st.session_state.last_saved_session_id = session_id
+    st.session_state.saved_session_selector = session_id
+    st.session_state.is_stopping = False
 
 if (st.session_state.is_running and not sniffer.is_running
         and st.session_state.sniff_thread is not None
         and not st.session_state.sniff_thread.is_alive()):
     st.session_state.is_running = False
+    finish_current_session('failed' if sniffer.last_error else 'stopped')
     if sniffer.last_error:
         st.sidebar.error(sniffer.last_error)
 
@@ -326,7 +373,11 @@ st.sidebar.markdown("## ⚙️ **CONTROL PANEL**")
 # Status indicator
 status_col1, status_col2 = st.sidebar.columns([3, 1])
 with status_col1:
-    status_text = "🟢 ACTIVE" if st.session_state.is_running else "🔴 INACTIVE"
+    status_text = (
+        "🟠 STOPPING" if st.session_state.is_stopping
+        else "🟢 ACTIVE" if st.session_state.is_running
+        else "🔴 INACTIVE"
+    )
     st.markdown(f"**Status:** {status_text}")
 
 st.sidebar.divider()
@@ -334,6 +385,17 @@ st.sidebar.divider()
 # Start/Stop buttons
 if not st.session_state.is_running:
     if st.sidebar.button("▶️ START MONITORING", type="primary", width="stretch", key="start_btn"):
+        try:
+            detector.reset_session()
+            sniffer.reset_statistics()
+            session_id = session_store.start_session()
+        except Exception as error:
+            st.sidebar.error(f"Could not start saved session: {error}")
+            st.stop()
+        st.session_state.current_session_id = session_id
+        st.session_state.last_saved_session_id = None
+        st.session_state.is_stopping = False
+        sniffer.storage_session_id = session_id
         st.session_state.is_running = True
         
         # Start sniffer in background
@@ -350,8 +412,13 @@ else:
         sniffer.stop_sniffing()
         if st.session_state.sniff_thread and st.session_state.sniff_thread.is_alive():
             st.session_state.sniff_thread.join(timeout=1.5)
-        st.session_state.is_running = False
-        st.sidebar.warning("⏸️ Network sniffer stopped.")
+        if st.session_state.sniff_thread and st.session_state.sniff_thread.is_alive():
+            st.session_state.is_stopping = True
+            st.sidebar.info("Finishing packet writes before saving this session...")
+        else:
+            finish_current_session('stopped')
+            st.session_state.is_running = False
+            st.sidebar.success("Session saved to local history.")
         st.rerun()
 
 st.sidebar.divider()
@@ -899,6 +966,103 @@ else:
     with col4:
         if st.button("📊 REFRESH STATS", width="stretch"):
             st.rerun()
+
+if not st.session_state.is_running:
+    st.divider()
+    st.markdown('<h3 class="section-header">🗂️ Saved Monitoring Sessions</h3>', unsafe_allow_html=True)
+    saved_sessions = session_store.list_sessions()
+    if not saved_sessions:
+        st.info("No saved sessions yet. Start monitoring, then stop it to archive the run here.")
+    else:
+        session_ids = [item['id'] for item in saved_sessions]
+        selected_session_id = st.session_state.get('saved_session_selector')
+        if selected_session_id not in session_ids:
+            selected_session_id = st.session_state.get('last_saved_session_id')
+            if selected_session_id not in session_ids:
+                selected_session_id = session_ids[0]
+            st.session_state.saved_session_selector = selected_session_id
+
+        session_labels = {
+            item['id']: (
+                f"#{item['id']} · {item['started_at'][:19].replace('T', ' ')} · "
+                f"{item['status']} · {item['packet_count']:,} packets"
+            )
+            for item in saved_sessions
+        }
+        selected_session_id = st.selectbox(
+            "Choose a saved run",
+            options=session_ids,
+            format_func=lambda session_id: session_labels[session_id],
+            key='saved_session_selector'
+        )
+        saved_session = session_store.get_session(selected_session_id)
+        if saved_session:
+            summary = saved_session['summary']
+            st.caption(
+                f"Started {saved_session['started_at']} · "
+                f"Ended {saved_session['ended_at'] or 'not recorded'} · "
+                f"Status: {saved_session['status']}. Packet payloads are not stored."
+            )
+            if saved_session['dropped_packet_events']:
+                st.warning(
+                    f"{saved_session['dropped_packet_events']:,} packet metadata rows were omitted "
+                    "because of the storage queue or per-session row limit."
+                )
+
+            history_cols = st.columns(4)
+            history_cols[0].metric("Captured packets", f"{saved_session['packet_count']:,}")
+            history_cols[1].metric("Captured data", sniffer._format_bytes(saved_session['captured_bytes']))
+            history_cols[2].metric("Stored packet rows", f"{saved_session['stored_packet_events']:,}")
+            history_cols[3].metric("Detection alerts", len(summary.get('alerts', [])))
+
+            protocol_stats = summary.get('protocol_stats', {})
+            if protocol_stats:
+                protocol_df = pd.DataFrame(
+                    [{'Protocol': protocol, 'Count': count} for protocol, count in protocol_stats.items()]
+                )
+                history_fig = px.pie(
+                    protocol_df,
+                    values='Count',
+                    names='Protocol',
+                    hole=0.4,
+                    title='Saved Protocol Distribution',
+                    color_discrete_sequence=['#667eea', '#764ba2', '#f87171', '#fbbf24', '#34d399']
+                )
+                history_fig.update_layout(height=360)
+                st.plotly_chart(history_fig, width='stretch', key=f"history_protocol_{selected_session_id}")
+
+            saved_talkers = summary.get('top_talkers', [])
+            if saved_talkers:
+                st.markdown("#### Top Talkers")
+                st.dataframe(pd.DataFrame(saved_talkers), width='stretch', hide_index=True)
+
+            saved_alerts = summary.get('alerts', [])
+            if saved_alerts:
+                st.markdown("#### Detection Alerts")
+                alert_columns = ['timestamp', 'type', 'level', 'ip', 'message']
+                alert_rows = [{key: alert.get(key) for key in alert_columns} for alert in saved_alerts]
+                st.dataframe(pd.DataFrame(alert_rows), width='stretch', hide_index=True)
+
+            packet_events = session_store.get_packet_events(selected_session_id, limit=100)
+            st.markdown("#### Recent Packet Metadata")
+            st.caption("Showing up to the latest 100 stored rows; packet payloads are intentionally excluded.")
+            if packet_events:
+                packet_df = pd.DataFrame(packet_events)
+                st.dataframe(packet_df, width='stretch', hide_index=True)
+                csv_buffer = io.StringIO()
+                writer = csv.DictWriter(csv_buffer, fieldnames=list(packet_events[0].keys()))
+                writer.writeheader()
+                writer.writerows(packet_events)
+                st.download_button(
+                    "⬇️ DOWNLOAD PACKET METADATA CSV",
+                    data=csv_buffer.getvalue(),
+                    file_name=f"session_{selected_session_id}_packets.csv",
+                    mime='text/csv',
+                    width='stretch',
+                    key=f"download_session_{selected_session_id}"
+                )
+            else:
+                st.info("No packet metadata rows were retained for this session.")
 
 # Footer
 st.divider()
