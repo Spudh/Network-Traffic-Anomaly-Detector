@@ -114,6 +114,14 @@ class ThreatDetector:
         with self.activity_lock:
             self._update_thresholds(sensitivity)
 
+    def reset_session(self):
+        """Clear session-specific alerts and activity before a new capture run."""
+        with self.activity_lock:
+            self.alerts.clear()
+            self.blacklist.clear()
+            self.ip_activity.clear()
+            self._last_alert_times.clear()
+
     def _update_thresholds(self, sensitivity: int):
         """
         Dashboard slider'ından gelen sensitivity değerine göre eşik değerlerini günceller.

@@ -47,6 +47,12 @@ DEFAULTS = {
         'output_dir': 'captures/',
         'max_file_size_mb': 50,
     },
+    'storage': {
+        'database_path': 'data/sessions.sqlite3',
+        'retention_days': 30,
+        'max_packet_events_per_session': 100000,
+        'write_queue_size': 5000,
+    },
     'network': {
         'interface': None,
         'filter': None,

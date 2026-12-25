@@ -40,6 +40,7 @@ This educational prototype passively observes authorized network traffic and fla
 - Blacklist IP management
 - **🌍 GeoIP World Map** - Interactive global threat visualization
 - **💾 PCAP export button** *(NEW)*
+- **🗂️ Saved monitoring sessions** - Review packet metadata and summary after Stop or restart
 
 ### ✅ Configuration & Logging
 - **📄 config.yaml** - Centralized configuration file
@@ -120,6 +121,9 @@ python detector.py
 2. In Terminal: `streamlit run dashboard.py`
 3. Click the **"▶️ START MONITORING"** button on the left panel
 4. Monitor your network traffic in real-time!
+5. Click **"⏹️ STOP MONITORING"** to save the run; open it under **Saved Monitoring Sessions**
+
+Session summaries and packet metadata are stored locally in `data/sessions.sqlite3`. Packet payloads are not stored. History is retained for 30 days by default, and at most 100,000 packet metadata rows are kept per session. These limits are configurable under `storage` in `config.yaml`.
 
 ### Features
 
@@ -129,6 +133,7 @@ python detector.py
 - **Captured Data**: Sum of packet lengths reported by Scapy, including headers; not sent/received interface bandwidth
 - **Alert Events**: Stored rule matches, deduplicated during a configurable cooldown
 - **App Blacklist**: IPs tagged inside this app only; no operating-system firewall rule is applied
+- **Saved Monitoring Sessions**: Reopen a run to review its summary, alerts, protocol chart, Top Talkers, and latest packet metadata; packet metadata can be downloaded as CSV
 
 #### 📈 Traffic Over Time (NEW!)
 - **Real-time line chart** showing packets/second over time
@@ -196,6 +201,12 @@ logging:
 pcap:
   enabled: true
   output_dir: captures/
+
+storage:
+  database_path: data/sessions.sqlite3
+  retention_days: 30
+  max_packet_events_per_session: 100000
+  write_queue_size: 5000
 ```
 
 ---
@@ -218,12 +229,14 @@ Network-Traffic-Anomaly-Detector/
 ├── sniffer.py          # Module A: Packet capture & bandwidth tracking
 ├── detector.py         # Module B: Threat analysis (5 attack types)
 ├── dashboard.py        # Module C: Web interface & visualizations
+├── session_store.py    # Local SQLite session and packet-metadata archive
 ├── config_manager.py   # Configuration loader & logging setup
 ├── config.yaml         # Centralized configuration file
 ├── requirements.txt    # Required libraries
 ├── README.md           # This file
 ├── logs/               # Log files (auto-created)
-└── captures/           # PCAP export files (auto-created)
+├── captures/           # PCAP export files (auto-created)
+└── data/               # Local SQLite session history (auto-created, git-ignored)
 ```
 
 ---
@@ -272,7 +285,7 @@ Unauthorized network monitoring is a **crime** in most countries. Accept legal r
 - [ ] **Automatic Firewall** rule creation
 - [ ] **ARP Spoofing** detection
 - [ ] **Multi-network** support (Multiple network adapters)
-- [ ] **Persistent storage** (SQLite database)
+- [x] **Persistent session history** (SQLite database)
 - [x] **Offline regression tests** (unittest)
 - [ ] **Docker** support
 

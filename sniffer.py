@@ -38,9 +38,11 @@ class NetworkSniffer:
         - PCAP file export
     """
     
-    def __init__(self, config: Config = None, packet_callback=None):
+    def __init__(self, config: Config = None, packet_callback=None, packet_storage_callback=None):
         self.config = config or Config()
         self.packet_callback = packet_callback
+        self.packet_storage_callback = packet_storage_callback
+        self.storage_session_id = None
         
         queue_limit = max(100, self.config.get('dashboard', 'max_packet_history', default=500))
         self.packet_queue = queue.Queue(maxsize=queue_limit)
@@ -119,6 +121,7 @@ class NetworkSniffer:
                     'dst_port': None,
                     'flags': None,
                     'dns_is_response': False,
+                    'captured_at': captured_at.astimezone().isoformat(timespec='milliseconds'),
                     'length': packet_len
                 }
                 
@@ -195,6 +198,12 @@ class NetworkSniffer:
                         self.packet_callback(packet_info)
                     except Exception:
                         logger.exception("Paket analiz callback hatası")
+
+                if self.packet_storage_callback is not None and self.storage_session_id is not None:
+                    try:
+                        self.packet_storage_callback(self.storage_session_id, packet_info)
+                    except Exception:
+                        logger.exception("Paket persistence callback hatası")
                 
                 # PCAP export - raw paketleri sakla
                 if self._pcap_enabled:
@@ -262,6 +271,28 @@ class NetworkSniffer:
         """Ağ dinlemeyi durdurur."""
         self.is_running = False
         logger.info("Sniffer durduruldu.")
+
+    def reset_statistics(self):
+        """Reset per-run counters after capture has stopped."""
+        with self.lock:
+            self.packet_count = 0
+            self.protocol_stats.clear()
+            self.ip_connections.clear()
+            self.syn_packets.clear()
+            self.ack_packets.clear()
+            self.bytes_captured = 0
+            self._packet_timestamps.clear()
+            self._rate_counter = 0
+            self._rate_last_time = datetime.now()
+            self.traffic_history.clear()
+            self.ip_packet_counts.clear()
+            self.ip_byte_counts.clear()
+            self.dropped_display_packets = 0
+        while True:
+            try:
+                self.packet_queue.get_nowait()
+            except queue.Empty:
+                break
     
     def get_statistics(self):
         """
