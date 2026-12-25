@@ -109,6 +109,7 @@ class NetworkSniffer:
                     'src_port': None,
                     'dst_port': None,
                     'flags': None,
+                    'dns_is_response': False,
                     'length': packet_len
                 }
                 
@@ -140,6 +141,7 @@ class NetworkSniffer:
                     # DNS detection
                     if DNS in packet:
                         packet_info['protocol'] = 'DNS'
+                        packet_info['dns_is_response'] = bool(packet[DNS].qr)
                 
                 # İstatistikleri güncelle
                 with self.lock:

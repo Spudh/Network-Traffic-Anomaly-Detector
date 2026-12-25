@@ -14,6 +14,7 @@ Detection Capabilities:
 
 from datetime import datetime, timedelta
 from collections import defaultdict
+import ipaddress
 import json
 import threading
 import requests
@@ -24,6 +25,13 @@ from config_manager import Config, setup_logging
 
 # Setup logging
 logger = logging.getLogger('security_camera.detector')
+
+
+def is_public_ip(ip):
+    try:
+        return ipaddress.ip_address(ip).is_global
+    except ValueError:
+        return False
 
 
 class ThreatDetector:
@@ -49,6 +57,7 @@ class ThreatDetector:
         # GeoIP cache - IP konum bilgileri
         self.ip_locations = {}
         self.location_lock = threading.Lock()
+        self.geoip_query_lock = threading.Lock()
         self.last_geoip_query = 0  # Rate limiting için
         
         # Zaman bazlı takip için
@@ -159,7 +168,7 @@ class ThreatDetector:
             activity['udp_count'] += 1
         
         # DNS response tracking
-        if packet_info['protocol'] == 'DNS':
+        if packet_info['protocol'] == 'DNS' and packet_info.get('dns_is_response', False):
             activity['dns_response_count'] += 1
         
         # Tehdit analizi yap
@@ -383,8 +392,7 @@ class ThreatDetector:
         Returns:
             dict: Konum bilgileri {'ip', 'city', 'country', 'latitude', 'longitude'}
         """
-        # Private/Local IP'leri atla
-        if ip in ['127.0.0.1', '::1'] or ip.startswith(('192.168.', '10.', '172.')):
+        if not is_public_ip(ip):
             return None
         
         # Cache kontrolü
@@ -392,14 +400,15 @@ class ThreatDetector:
             if ip in self.ip_locations:
                 return self.ip_locations[ip]
         
-        # Rate limiting
+        # Reserve each request start atomically so concurrent packet threads honor the limit.
         rate_limit = self.config.get('geoip', 'rate_limit_seconds', default=1.5)
-        time_since_last = time.time() - self.last_geoip_query
-        if time_since_last < rate_limit:
-            time.sleep(rate_limit - time_since_last)
-        
+        with self.geoip_query_lock:
+            time_since_last = time.time() - self.last_geoip_query
+            if time_since_last < rate_limit:
+                time.sleep(rate_limit - time_since_last)
+            self.last_geoip_query = time.time()
+
         logger.debug(f"GeoIP sorgulanıyor: {ip}")
-        self.last_geoip_query = time.time()
         
         # Servis 1: ip-api.com (En güvenilir, ücretsiz, limit: 45/dakika)
         try:

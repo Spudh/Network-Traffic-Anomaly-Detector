@@ -51,7 +51,7 @@ This project is a security system that monitors all network packets entering/lea
 ## 📦 Installation
 
 ### 1. Requirements
-- **Python 3.8+**
+- **Python 3.9+**
 - **Npcap or WinPcap** (for Windows - [Download](https://npcap.com))
 - **Administrator Privileges**
 
