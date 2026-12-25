@@ -13,9 +13,10 @@ Detection Capabilities:
 """
 
 from datetime import datetime, timedelta
-from collections import defaultdict
+from collections import defaultdict, deque
 import ipaddress
 import json
+import queue
 import threading
 import requests
 import time
@@ -51,20 +52,30 @@ class ThreatDetector:
         self.config = config or Config()
         
         self.alerts = []
-        self.blacklist = set()  # Engellenecek IP'ler
+        self.blacklist = set()  # Uygulama içi kara liste; işletim sistemi trafiğini engellemez
         self.whitelist = set(['127.0.0.1', '::1'])  # Güvenli IP'ler (localhost)
+        self.activity_lock = threading.RLock()
         
         # GeoIP cache - IP konum bilgileri
         self.ip_locations = {}
+        self.ip_location_cache_times = {}
         self.location_lock = threading.Lock()
         self.geoip_query_lock = threading.Lock()
         self.last_geoip_query = 0  # Rate limiting için
+        geoip_queue_size = max(100, self.config.get('geoip', 'max_batch_query', default=10) * 20)
+        self.geoip_queue = queue.Queue(maxsize=geoip_queue_size)
+        self.geoip_pending = set()
         
         # Zaman bazlı takip için
         self.ip_activity = defaultdict(lambda: {
             'syn_count': 0,
             'ack_count': 0,
-            'ports_accessed': set(),
+            'syn_times': deque(),
+            'ack_times': deque(),
+            'packet_times': deque(),
+            'udp_times': deque(),
+            'dns_response_times': deque(),
+            'ports_accessed': {},
             'first_seen': None,
             'last_seen': None,
             'packet_count': 0,
@@ -76,6 +87,7 @@ class ThreatDetector:
         self.thresholds = {
             'syn_flood_syn_count': self.config.get('thresholds', 'syn_flood_syn_count', default=100),
             'syn_flood_ack_ratio': self.config.get('thresholds', 'syn_flood_ack_ratio', default=0.05),
+            'syn_flood_time_window': self.config.get('thresholds', 'syn_flood_time_window', default=10),
             'port_scan_port_count': self.config.get('thresholds', 'port_scan_port_count', default=20),
             'port_scan_time_window': self.config.get('thresholds', 'port_scan_time_window', default=60),
             'packet_flood_count': self.config.get('thresholds', 'packet_flood_count', default=500),
@@ -87,9 +99,22 @@ class ThreatDetector:
         }
         
         # Max alerts from config
-        self._max_alerts = self.config.get('dashboard', 'max_alerts', default=100)
+        self._max_alerts = max(1, self.config.get('dashboard', 'max_alerts', default=100))
+        self._alert_cooldown_seconds = max(
+            0, self.config.get('dashboard', 'alert_cooldown_seconds', default=60)
+        )
+        self._last_alert_times = {}
+
+        self.geoip_worker = None
+        if self.config.get('geoip', 'enabled', default=True):
+            self.geoip_worker = threading.Thread(target=self._geoip_worker, daemon=True)
+            self.geoip_worker.start()
     
     def update_thresholds(self, sensitivity: int):
+        with self.activity_lock:
+            self._update_thresholds(sensitivity)
+
+    def _update_thresholds(self, sensitivity: int):
         """
         Dashboard slider'ından gelen sensitivity değerine göre eşik değerlerini günceller.
         
@@ -110,6 +135,11 @@ class ThreatDetector:
         logger.info(f"Threshold'lar güncellendi | Sensitivity: {sensitivity} | Multiplier: {multiplier:.2f}")
     
     def analyze_packet(self, packet_info):
+        """Analyze a packet while protecting shared detector state."""
+        with self.activity_lock:
+            return self._analyze_packet(packet_info)
+
+    def _analyze_packet(self, packet_info):
         """
         Her paketi analiz eder ve şüpheli aktiviteleri tespit eder.
         
@@ -128,7 +158,7 @@ class ThreatDetector:
         # Blacklist kontrolü
         if src_ip in self.blacklist:
             return {
-                'type': 'BLOCKED',
+                'type': 'BLACKLISTED',
                 'ip': src_ip,
                 'reason': 'IP blacklist içinde',
                 'level': 'CRITICAL'
@@ -142,34 +172,39 @@ class ThreatDetector:
             activity['first_seen'] = current_time
             # Yeni IP tespit edildi - arka planda konum sorgula
             if self.config.get('geoip', 'enabled', default=True):
-                threading.Thread(target=self.get_ip_location, args=(src_ip,), daemon=True).start()
+                self.queue_ip_location(src_ip)
         
         activity['last_seen'] = current_time
         activity['packet_count'] += 1
+        activity['packet_times'].append(current_time)
         
         # TCP bayraklarını analiz et
         if packet_info['protocol'] == 'TCP' and packet_info['flags']:
             flags = packet_info['flags']
             
             # SYN flag kontrolü
-            if flags & 0x02:  # SYN
+            if flags & 0x02 and not flags & 0x10:  # Initial SYN, not SYN-ACK
                 activity['syn_count'] += 1
+                activity['syn_times'].append(current_time)
             
             # ACK flag kontrolü
             if flags & 0x10:  # ACK
                 activity['ack_count'] += 1
+                activity['ack_times'].append(current_time)
             
             # Port bilgisini kaydet
             if packet_info['dst_port']:
-                activity['ports_accessed'].add(packet_info['dst_port'])
+                activity['ports_accessed'][packet_info['dst_port']] = current_time
         
         # UDP tracking
         if packet_info['protocol'] in ('UDP', 'DNS'):
             activity['udp_count'] += 1
+            activity['udp_times'].append(current_time)
         
         # DNS response tracking
         if packet_info['protocol'] == 'DNS' and packet_info.get('dns_is_response', False):
             activity['dns_response_count'] += 1
+            activity['dns_response_times'].append(current_time)
         
         # Tehdit analizi yap
         threats = []
@@ -177,7 +212,7 @@ class ThreatDetector:
         # ============================================
         # SENARYO 1: SYN FLOOD (DDoS) TESPİTİ
         # ============================================
-        threat = self._detect_syn_flood(src_ip, activity)
+        threat = self._detect_syn_flood(src_ip, activity, current_time)
         if threat:
             threats.append(threat)
         
@@ -222,21 +257,21 @@ class ThreatDetector:
         
         return None
     
-    def _detect_syn_flood(self, ip, activity):
+    def _detect_syn_flood(self, ip, activity, current_time):
         """
         SYN Flood saldırısını tespit eder.
         
         Mantık: Eğer bir IP adresi çok fazla SYN paketi gönderiyorsa
         ama ACK almıyorsa, DDoS saldırısı olabilir.
         """
-        syn_count = activity['syn_count']
-        ack_count = activity['ack_count']
+        window = self.thresholds['syn_flood_time_window']
+        syn_count = len(self._prune_window(activity['syn_times'], window, current_time))
+        ack_count = len(self._prune_window(activity['ack_times'], window, current_time))
         
-        if syn_count > self.thresholds['syn_flood_syn_count']:
+        if syn_count >= self.thresholds['syn_flood_syn_count']:
             ack_ratio = ack_count / syn_count if syn_count > 0 else 0
             
             if ack_ratio < self.thresholds['syn_flood_ack_ratio']:
-                logger.warning(f"SYN Flood tespit edildi: {ip} | SYN: {syn_count} | ACK: {ack_count}")
                 return {
                     'type': 'SYN_FLOOD',
                     'ip': ip,
@@ -246,7 +281,7 @@ class ThreatDetector:
                         'ack_count': ack_count,
                         'ratio': round(ack_ratio * 100, 2)
                     },
-                    'message': f'⚠️ DDoS Saldırısı! {ip} adresi {syn_count} SYN paketi gönderdi, sadece {ack_count} ACK aldı.'
+                    'message': f'⚠️ Possible SYN flood pattern from {ip}: {syn_count} initial SYN packets and {ack_count} ACK packets in {window} seconds.'
                 }
         
         return None
@@ -258,23 +293,27 @@ class ThreatDetector:
         Mantık: Bir IP adresi kısa sürede çok sayıda farklı porta
         bağlanmaya çalışıyorsa, açık port arıyor olabilir.
         """
+        port_window = self.thresholds['port_scan_time_window']
+        activity['ports_accessed'] = {
+            port: seen_at for port, seen_at in activity['ports_accessed'].items()
+            if (current_time - seen_at).total_seconds() <= port_window
+        }
         port_count = len(activity['ports_accessed'])
-        time_window = (current_time - activity['first_seen']).total_seconds()
         
-        if port_count > self.thresholds['port_scan_port_count']:
-            if time_window < self.thresholds['port_scan_time_window']:
-                logger.warning(f"Port Scan tespit edildi: {ip} | {port_count} port | {time_window:.0f}s")
-                return {
-                    'type': 'PORT_SCAN',
-                    'ip': ip,
-                    'level': 'DANGER',
-                    'details': {
-                        'port_count': port_count,
-                        'time_window': round(time_window, 2),
-                        'ports': list(activity['ports_accessed'])[:10]  # İlk 10 port
-                    },
-                    'message': f'🔍 Port Tarama Tespiti! {ip} adresi {time_window:.0f} saniye içinde {port_count} farklı porta erişmeye çalıştı.'
-                }
+        if port_count >= self.thresholds['port_scan_port_count']:
+            seen_times = list(activity['ports_accessed'].values())
+            time_window = (max(seen_times) - min(seen_times)).total_seconds()
+            return {
+                'type': 'PORT_SCAN',
+                'ip': ip,
+                'level': 'DANGER',
+                'details': {
+                    'port_count': port_count,
+                    'time_window': round(time_window, 2),
+                    'ports': list(activity['ports_accessed'])[:10]
+                },
+                'message': f'🔍 Possible port scan pattern: {ip} touched {port_count} different ports within {port_window} seconds.'
+            }
         
         return None
     
@@ -284,21 +323,22 @@ class ThreatDetector:
         
         Mantık: Çok kısa sürede aşırı fazla paket gönderimi.
         """
-        time_diff = (current_time - activity['first_seen']).total_seconds()
-        
-        if time_diff < self.thresholds['packet_flood_time']:
-            if activity['packet_count'] > self.thresholds['packet_flood_count']:
-                logger.warning(f"Packet Flood tespit edildi: {ip} | {activity['packet_count']} pkt | {time_diff:.2f}s")
-                return {
-                    'type': 'PACKET_FLOOD',
-                    'ip': ip,
-                    'level': 'SUSPICIOUS',
-                    'details': {
-                        'packet_count': activity['packet_count'],
-                        'time_window': round(time_diff, 2)
-                    },
-                    'message': f'📊 Yüksek Trafik! {ip} adresi {time_diff:.2f} saniyede {activity["packet_count"]} paket gönderdi.'
-                }
+        packet_times = self._prune_window(
+            activity['packet_times'], self.thresholds['packet_flood_time'], current_time
+        )
+        packet_count = len(packet_times)
+
+        if packet_count >= self.thresholds['packet_flood_count']:
+            return {
+                'type': 'PACKET_FLOOD',
+                'ip': ip,
+                'level': 'SUSPICIOUS',
+                'details': {
+                    'packet_count': packet_count,
+                    'time_window': self.thresholds['packet_flood_time']
+                },
+                'message': f'📊 High packet volume: {ip} sent {packet_count} packets in {self.thresholds["packet_flood_time"]} seconds.'
+            }
         
         return None
     
@@ -310,22 +350,22 @@ class ThreatDetector:
         Bu, saldırganın sahte kaynak IP ile büyük DNS sorguları
         yaparak hedefi DNS yanıtlarıyla boğması anlamına gelir.
         """
-        dns_count = activity['dns_response_count']
-        time_diff = (current_time - activity['first_seen']).total_seconds()
-        
-        if time_diff < self.thresholds['dns_amplification_time']:
-            if dns_count > self.thresholds['dns_amplification_threshold']:
-                logger.warning(f"DNS Amplification tespit edildi: {ip} | {dns_count} DNS pkt | {time_diff:.2f}s")
-                return {
-                    'type': 'DNS_AMPLIFICATION',
-                    'ip': ip,
-                    'level': 'DANGER',
-                    'details': {
-                        'dns_count': dns_count,
-                        'time_window': round(time_diff, 2)
-                    },
-                    'message': f'🌐 DNS Amplification! {ip} adresinden {time_diff:.0f} saniyede {dns_count} DNS yanıtı alındı.'
-                }
+        dns_times = self._prune_window(
+            activity['dns_response_times'], self.thresholds['dns_amplification_time'], current_time
+        )
+        dns_count = len(dns_times)
+
+        if dns_count >= self.thresholds['dns_amplification_threshold']:
+            return {
+                'type': 'DNS_AMPLIFICATION',
+                'ip': ip,
+                'level': 'SUSPICIOUS',
+                'details': {
+                    'dns_count': dns_count,
+                    'time_window': self.thresholds['dns_amplification_time']
+                },
+                'message': f'🌐 Unusual DNS response volume from {ip}: {dns_count} responses in {self.thresholds["dns_amplification_time"]} seconds; review traffic direction and sizes.'
+            }
         
         return None
     
@@ -335,32 +375,57 @@ class ThreatDetector:
         
         Mantık: Kısa sürede aşırı miktarda UDP paketi gönderimi.
         """
-        udp_count = activity['udp_count']
-        time_diff = (current_time - activity['first_seen']).total_seconds()
-        
-        if time_diff < self.thresholds['udp_flood_time']:
-            if udp_count > self.thresholds['udp_flood_count']:
-                logger.warning(f"UDP Flood tespit edildi: {ip} | {udp_count} UDP pkt | {time_diff:.2f}s")
-                return {
-                    'type': 'UDP_FLOOD',
-                    'ip': ip,
-                    'level': 'DANGER',
-                    'details': {
-                        'udp_count': udp_count,
-                        'time_window': round(time_diff, 2)
-                    },
-                    'message': f'📡 UDP Flood! {ip} adresi {time_diff:.0f} saniyede {udp_count} UDP paketi gönderdi.'
-                }
+        udp_times = self._prune_window(
+            activity['udp_times'], self.thresholds['udp_flood_time'], current_time
+        )
+        udp_count = len(udp_times)
+
+        if udp_count >= self.thresholds['udp_flood_count']:
+            return {
+                'type': 'UDP_FLOOD',
+                'ip': ip,
+                'level': 'SUSPICIOUS',
+                'details': {
+                    'udp_count': udp_count,
+                    'time_window': self.thresholds['udp_flood_time']
+                },
+                'message': f'📡 Unusual UDP packet volume from {ip}: {udp_count} packets in {self.thresholds["udp_flood_time"]} seconds.'
+            }
+
+    @staticmethod
+    def _prune_window(events, window_seconds, current_time):
+        cutoff = current_time - timedelta(seconds=window_seconds)
+        while events and events[0] < cutoff:
+            events.popleft()
+        return events
         
         return None
     
     def _add_alert(self, threat):
         """Alarm listesine yeni tehdit ekler."""
+        now = datetime.now()
+        key = (threat['ip'], threat['type'])
+        previous_alert = self._last_alert_times.get(key)
+        if previous_alert and (now - previous_alert).total_seconds() < self._alert_cooldown_seconds:
+            for existing in reversed(self.alerts):
+                if (existing['ip'], existing['type']) == key:
+                    existing['timestamp'] = now.strftime("%Y-%m-%d %H:%M:%S")
+                    break
+            self._last_alert_times[key] = now
+            return
+
+        self._last_alert_times[key] = now
+        cutoff = now - timedelta(hours=1)
+        self._last_alert_times = {
+            alert_key: alert_time for alert_key, alert_time in self._last_alert_times.items()
+            if alert_time >= cutoff
+        }
         alert = {
             **threat,
-            'timestamp': datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            'timestamp': now.strftime("%Y-%m-%d %H:%M:%S")
         }
         self.alerts.append(alert)
+        logger.warning(f"Detection alert: {threat['type']} | {threat['ip']} | {threat['level']}")
         
         # Max alert sayısını config'den al
         if len(self.alerts) > self._max_alerts:
@@ -368,18 +433,21 @@ class ThreatDetector:
     
     def add_to_blacklist(self, ip, reason="Manual block"):
         """IP adresini blacklist'e ekler."""
-        self.blacklist.add(ip)
+        with self.activity_lock:
+            self.blacklist.add(ip)
         logger.warning(f"Blacklist'e eklendi: {ip} | Sebep: {reason}")
     
     def remove_from_blacklist(self, ip):
         """IP adresini blacklist'ten çıkarır."""
-        if ip in self.blacklist:
-            self.blacklist.remove(ip)
-            logger.info(f"Blacklist'ten çıkarıldı: {ip}")
+        with self.activity_lock:
+            if ip in self.blacklist:
+                self.blacklist.remove(ip)
+                logger.info(f"Blacklist'ten çıkarıldı: {ip}")
     
     def add_to_whitelist(self, ip):
         """IP adresini whitelist'e ekler."""
-        self.whitelist.add(ip)
+        with self.activity_lock:
+            self.whitelist.add(ip)
         logger.info(f"Whitelist'e eklendi: {ip}")
     
     def get_ip_location(self, ip):
@@ -395,10 +463,15 @@ class ThreatDetector:
         if not is_public_ip(ip):
             return None
         
-        # Cache kontrolü
+        cache_ttl = max(0, self.config.get('geoip', 'cache_ttl_hours', default=24)) * 3600
+        now = time.time()
         with self.location_lock:
             if ip in self.ip_locations:
-                return self.ip_locations[ip]
+                cached_at = self.ip_location_cache_times.get(ip, 0)
+                if now - cached_at < cache_ttl:
+                    return self.ip_locations[ip]
+                self.ip_locations.pop(ip, None)
+                self.ip_location_cache_times.pop(ip, None)
         
         # Reserve each request start atomically so concurrent packet threads honor the limit.
         rate_limit = self.config.get('geoip', 'rate_limit_seconds', default=1.5)
@@ -428,6 +501,7 @@ class ThreatDetector:
                     if location['latitude'] != 0.0 and location['longitude'] != 0.0:
                         with self.location_lock:
                             self.ip_locations[ip] = location
+                            self.ip_location_cache_times[ip] = time.time()
                         logger.info(f"GeoIP bulundu: {ip} → {location['city']}, {location['country']}")
                         return location
         except Exception as e:
@@ -451,6 +525,7 @@ class ThreatDetector:
                     if location['latitude'] != 0.0 and location['longitude'] != 0.0:
                         with self.location_lock:
                             self.ip_locations[ip] = location
+                            self.ip_location_cache_times[ip] = time.time()
                         logger.info(f"GeoIP bulundu: {ip} → {location['city']}, {location['country']}")
                         return location
         except Exception as e:
@@ -458,10 +533,50 @@ class ThreatDetector:
         
         logger.debug(f"GeoIP bulunamadı: {ip}")
         return None
+
+    def queue_ip_location(self, ip):
+        """Queue one public IP for background geolocation without spawning a thread per IP."""
+        if (not self.config.get('geoip', 'enabled', default=True)
+                or self.geoip_worker is None
+                or not is_public_ip(ip)):
+            return False
+        with self.location_lock:
+            if ip in self.ip_locations or ip in self.geoip_pending:
+                return False
+            self.geoip_pending.add(ip)
+        try:
+            self.geoip_queue.put_nowait(ip)
+            return True
+        except queue.Full:
+            with self.location_lock:
+                self.geoip_pending.discard(ip)
+            logger.warning("GeoIP queue full; skipped lookup for %s", ip)
+            return False
+
+    def _geoip_worker(self):
+        while True:
+            ip = self.geoip_queue.get()
+            try:
+                self.get_ip_location(ip)
+            except Exception:
+                logger.exception("GeoIP worker failed for %s", ip)
+            finally:
+                with self.location_lock:
+                    self.geoip_pending.discard(ip)
+                self.geoip_queue.task_done()
     
     def get_all_ip_locations(self):
         """Tüm IP konumlarını döndürür."""
+        cache_ttl = max(0, self.config.get('geoip', 'cache_ttl_hours', default=24)) * 3600
+        now = time.time()
         with self.location_lock:
+            expired = [
+                ip for ip, cached_at in self.ip_location_cache_times.items()
+                if now - cached_at >= cache_ttl
+            ]
+            for ip in expired:
+                self.ip_location_cache_times.pop(ip, None)
+                self.ip_locations.pop(ip, None)
             return list(self.ip_locations.values())
     
     def get_threat_level(self):
@@ -471,8 +586,9 @@ class ThreatDetector:
         Returns:
             str: 'SAFE', 'SUSPICIOUS', 'DANGER', 'CRITICAL'
         """
-        recent_alerts = [a for a in self.alerts 
-                        if (datetime.now() - datetime.strptime(a['timestamp'], "%Y-%m-%d %H:%M:%S")).total_seconds() < 60]
+        with self.activity_lock:
+            recent_alerts = [a for a in self.alerts
+                             if (datetime.now() - datetime.strptime(a['timestamp'], "%Y-%m-%d %H:%M:%S")).total_seconds() < 60]
         
         if not recent_alerts:
             return 'SAFE'
@@ -497,11 +613,35 @@ class ThreatDetector:
         Returns:
             list: Alarm listesi (en yeni başta)
         """
-        return self.alerts[-count:][::-1]
+        if count <= 0:
+            return []
+        with self.activity_lock:
+            return self.alerts[-count:][::-1]
+
+    def get_alert_count(self):
+        with self.activity_lock:
+            return len(self.alerts)
     
     def get_blacklist(self):
         """Blacklist'teki IP listesini döndürür."""
-        return list(self.blacklist)
+        with self.activity_lock:
+            return list(self.blacklist)
+
+    def get_whitelist(self):
+        with self.activity_lock:
+            return list(self.whitelist)
+
+    def get_ip_activity_ips(self):
+        with self.activity_lock:
+            return list(self.ip_activity.keys())
+
+    def is_blacklisted(self, ip):
+        with self.activity_lock:
+            return ip in self.blacklist
+
+    def clear_blacklist(self):
+        with self.activity_lock:
+            self.blacklist.clear()
     
     def clear_old_data(self, hours=1):
         """
@@ -511,14 +651,13 @@ class ThreatDetector:
             hours: Kaç saat öncesinin verisi silinecek
         """
         cutoff_time = datetime.now() - timedelta(hours=hours)
-        
-        ips_to_remove = []
-        for ip, activity in self.ip_activity.items():
-            if activity['last_seen'] and activity['last_seen'] < cutoff_time:
-                ips_to_remove.append(ip)
-        
-        for ip in ips_to_remove:
-            del self.ip_activity[ip]
+        with self.activity_lock:
+            ips_to_remove = [
+                ip for ip, activity in self.ip_activity.items()
+                if activity['last_seen'] and activity['last_seen'] < cutoff_time
+            ]
+            for ip in ips_to_remove:
+                del self.ip_activity[ip]
         
         if ips_to_remove:
             logger.info(f"Eski veri temizlendi: {len(ips_to_remove)} IP kaydı silindi.")
@@ -632,12 +771,13 @@ if __name__ == "__main__":
     print("📊 SONUÇ RAPORU")
     print("=" * 60)
     print(f"\n🎯 Genel Tehdit Seviyesi: {detector.get_threat_level()}")
-    print(f"\n🚨 Toplam Alarm: {len(detector.alerts)}")
-    print(f"🚫 Blacklist'teki IP Sayısı: {len(detector.blacklist)}")
+    print(f"\n🚨 Toplam Alarm: {detector.get_alert_count()}")
+    blacklist = detector.get_blacklist()
+    print(f"🚫 App blacklist IP sayısı: {len(blacklist)}")
     
-    if detector.blacklist:
+    if blacklist:
         print(f"\n📋 Engellenen IP'ler:")
-        for ip in detector.blacklist:
+        for ip in blacklist:
             print(f"   • {ip}")
     
     print("\n📄 Son 5 Alarm:")

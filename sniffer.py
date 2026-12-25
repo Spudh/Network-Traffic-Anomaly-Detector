@@ -6,18 +6,19 @@ Features:
 - Real-time packet capture via Scapy
 - Protocol detection (TCP/UDP/ICMP/DNS)
 - TCP flag analysis (SYN, ACK, FIN, RST)
-- Bandwidth tracking (bytes in/out)
+- Captured packet-byte tracking
 - PCAP export support
 - Thread-safe statistics
 """
 
 from scapy.all import sniff, IP, TCP, UDP, DNS, wrpcap
-from datetime import datetime
+from datetime import datetime, timedelta
 from collections import defaultdict, deque
 import threading
 import queue
 import os
 import logging
+import time
 
 from config_manager import Config, setup_logging
 
@@ -37,27 +38,31 @@ class NetworkSniffer:
         - PCAP file export
     """
     
-    def __init__(self, config: Config = None):
+    def __init__(self, config: Config = None, packet_callback=None):
         self.config = config or Config()
+        self.packet_callback = packet_callback
         
-        self.packet_queue = queue.Queue()
+        queue_limit = max(100, self.config.get('dashboard', 'max_packet_history', default=500))
+        self.packet_queue = queue.Queue(maxsize=queue_limit)
+        self.dropped_display_packets = 0
         self.packet_count = 0
         self.protocol_stats = defaultdict(int)
         
         # FIX: ip_connections artık düzgün bir dict yapısı kullanıyor
         self.ip_connections = defaultdict(lambda: {
-            'ports': set(),
+            'ports': {},
             'last_seen': None
         })
         
-        self.syn_packets = defaultdict(int)
-        self.ack_packets = defaultdict(int)
+        self.syn_packets = defaultdict(deque)
+        self.ack_packets = defaultdict(deque)
         self.is_running = False
+        self.last_error = None
         self.lock = threading.Lock()
         
         # Bandwidth tracking (NEW)
-        self.bytes_sent = 0
-        self.bytes_received = 0
+        self.bytes_captured = 0
+        self._packet_timestamps = deque()
         self.bandwidth_history = deque(maxlen=300)  # Son 5 dk (saniye bazlı)
         self._last_bandwidth_check = datetime.now()
         self._last_bytes = 0
@@ -73,6 +78,9 @@ class NetworkSniffer:
         
         # PCAP export (NEW)
         self._pcap_packets = []
+        self._pcap_buffer_bytes = 0
+        self._pcap_dropped_packets = 0
+        self._pcap_dropped_since_export = 0
         self._pcap_lock = threading.Lock()
         self._pcap_enabled = self.config.get('pcap', 'enabled', default=True)
         self._pcap_dir = self.config.get('pcap', 'output_dir', default='captures/')
@@ -97,6 +105,7 @@ class NetworkSniffer:
         try:
             if IP in packet:
                 timestamp = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+                captured_at = datetime.now()
                 src_ip = packet[IP].src
                 dst_ip = packet[IP].dst
                 packet_len = len(packet)
@@ -122,15 +131,15 @@ class NetworkSniffer:
                     
                     with self.lock:
                         # SYN ve ACK sayaçlarını güncelle (DDoS tespiti için)
-                        if packet[TCP].flags & 0x02:  # SYN flag
-                            self.syn_packets[src_ip] += 1
+                        if packet[TCP].flags & 0x02 and not packet[TCP].flags & 0x10:
+                            self.syn_packets[src_ip].append(captured_at)
                         if packet[TCP].flags & 0x10:  # ACK flag
-                            self.ack_packets[dst_ip] += 1
+                            self.ack_packets[src_ip].append(captured_at)
                         
                         # Port Scanning tespiti için veriyi topla
                         conn = self.ip_connections[src_ip]
-                        conn['ports'].add(packet[TCP].dport)
-                        conn['last_seen'] = datetime.now()
+                        conn['ports'][packet[TCP].dport] = captured_at
+                        conn['last_seen'] = captured_at
                 
                 # UDP Protokolü
                 elif UDP in packet:
@@ -146,10 +155,11 @@ class NetworkSniffer:
                 # İstatistikleri güncelle
                 with self.lock:
                     self.packet_count += 1
+                    packet_info['packet_id'] = self.packet_count
                     self.protocol_stats[packet_info['protocol']] += 1
                     
-                    # Bandwidth tracking
-                    self.bytes_received += packet_len
+                    self.bytes_captured += packet_len
+                    self._packet_timestamps.append(time.monotonic())
                     
                     # Top Talkers
                     self.ip_packet_counts[src_ip] += 1
@@ -168,13 +178,33 @@ class NetworkSniffer:
                         self._rate_counter = 0
                         self._rate_last_time = now
                 
-                # Paketi kuyruğa ekle (Dashboard için)
-                self.packet_queue.put(packet_info)
+                # Keep only recent display packets; aggregate counters above remain complete.
+                try:
+                    self.packet_queue.put_nowait(packet_info)
+                except queue.Full:
+                    try:
+                        self.packet_queue.get_nowait()
+                    except queue.Empty:
+                        pass
+                    self.packet_queue.put_nowait(packet_info)
+                    with self.lock:
+                        self.dropped_display_packets += 1
+
+                if self.packet_callback is not None:
+                    try:
+                        self.packet_callback(packet_info)
+                    except Exception:
+                        logger.exception("Paket analiz callback hatası")
                 
                 # PCAP export - raw paketleri sakla
                 if self._pcap_enabled:
                     with self._pcap_lock:
-                        self._pcap_packets.append(packet)
+                        if self._pcap_buffer_bytes + packet_len <= self._pcap_max_size:
+                            self._pcap_packets.append(packet)
+                            self._pcap_buffer_bytes += packet_len
+                        else:
+                            self._pcap_dropped_packets += 1
+                            self._pcap_dropped_since_export += 1
                 
         except Exception as e:
             logger.error(f"Paket işleme hatası: {e}")
@@ -188,25 +218,45 @@ class NetworkSniffer:
             packet_count: Kaç paket yakalanacak (0 = sınırsız)
         """
         self.is_running = True
+        self.last_error = None
         logger.info(f"Sniffer başlatıldı | Interface: {interface or 'Tüm Arayüzler'}")
+        interface = interface or self.config.get('network', 'interface')
+        capture_filter = self.config.get('network', 'filter')
         
         try:
             # Scapy ile paket yakalama (Layer 3 modu - daha uyumlu)
             from scapy.all import conf
             conf.use_pcap = True  # Npcap kullan
             
-            sniff(
-                iface=interface,
-                prn=self.packet_handler,
-                store=False,
-                count=packet_count,
-                stop_filter=lambda x: not self.is_running
-            )
+            if packet_count:
+                sniff(
+                    iface=interface,
+                    filter=capture_filter,
+                    prn=self.packet_handler,
+                    store=False,
+                    count=packet_count,
+                    timeout=1,
+                    stop_filter=lambda _: not self.is_running
+                )
+            else:
+                while self.is_running:
+                    sniff(
+                        iface=interface,
+                        filter=capture_filter,
+                        prn=self.packet_handler,
+                        store=False,
+                        timeout=1,
+                        stop_filter=lambda _: not self.is_running
+                    )
         except PermissionError:
+            self.last_error = "Packet capture needs Administrator privileges and a working Npcap installation."
             logger.critical("Bu işlem yönetici (Administrator) yetkisi gerektiriyor!")
             logger.info("Çözüm: VS Code'u 'Yönetici olarak çalıştır' ile açın.")
         except Exception as e:
+            self.last_error = str(e)
             logger.error(f"Sniffer hatası: {e}")
+        finally:
+            self.is_running = False
     
     def stop_sniffing(self):
         """Ağ dinlemeyi durdurur."""
@@ -225,20 +275,16 @@ class NetworkSniffer:
             suspicious_ips = []
             current_time = datetime.now()
             
+            threshold_ports = self.config.get('thresholds', 'port_scan_port_count', default=20)
+            threshold_time = self.config.get('thresholds', 'port_scan_time_window', default=60)
             for ip, data in self.ip_connections.items():
+                data['ports'] = {
+                    port: seen_at for port, seen_at in data['ports'].items()
+                    if (current_time - seen_at).total_seconds() <= threshold_time
+                }
                 port_count = len(data['ports'])
-                
-                # FIX: last_seen None kontrolü eklendi
-                if data['last_seen'] is None:
-                    continue
-                    
-                time_diff = (current_time - data['last_seen']).total_seconds()
-                
-                # 1 dakika içinde 20'den fazla farklı porta bağlantı
-                threshold_ports = self.config.get('thresholds', 'port_scan_port_count', default=20)
-                threshold_time = self.config.get('thresholds', 'port_scan_time_window', default=60)
-                
-                if port_count > threshold_ports and time_diff < threshold_time:
+
+                if port_count >= threshold_ports:
                     suspicious_ips.append({
                         'ip': ip,
                         'port_count': port_count,
@@ -247,29 +293,49 @@ class NetworkSniffer:
             
             # SYN Flood şüphelilerini tespit et
             threshold_syn = self.config.get('thresholds', 'syn_flood_syn_count', default=100)
-            
-            for ip, syn_count in self.syn_packets.items():
-                ack_count = self.ack_packets.get(ip, 0)
-                
-                if syn_count > threshold_syn and ack_count < 5:
+            threshold_ratio = self.config.get('thresholds', 'syn_flood_ack_ratio', default=0.05)
+            syn_window = self.config.get('thresholds', 'syn_flood_time_window', default=10)
+            syn_counts = {}
+            ack_counts = {}
+            cutoff = current_time - timedelta(seconds=syn_window)
+
+            for ip, events in self.syn_packets.items():
+                while events and events[0] < cutoff:
+                    events.popleft()
+                syn_count = len(events)
+                ack_events = self.ack_packets[ip]
+                while ack_events and ack_events[0] < cutoff:
+                    ack_events.popleft()
+                ack_count = len(ack_events)
+                syn_counts[ip] = syn_count
+                ack_counts[ip] = ack_count
+
+                if syn_count >= threshold_syn and syn_count > 0 and ack_count / syn_count < threshold_ratio:
                     suspicious_ips.append({
                         'ip': ip,
                         'syn_count': syn_count,
                         'ack_count': ack_count,
                         'threat': 'SYN Flood (DDoS)'
                     })
+
+            rate_window = 5.0
+            now = time.monotonic()
+            while self._packet_timestamps and now - self._packet_timestamps[0] > rate_window:
+                self._packet_timestamps.popleft()
+            packets_per_second = len(self._packet_timestamps) / rate_window
             
             return {
                 'total_packets': self.packet_count,
+                'packets_per_second': round(packets_per_second, 1),
                 'protocol_stats': dict(self.protocol_stats),
                 'suspicious_ips': suspicious_ips,
-                'syn_packets': dict(self.syn_packets),
-                'ack_packets': dict(self.ack_packets),
-                'bytes_received': self.bytes_received,
-                'bytes_sent': self.bytes_sent,
+                'syn_packets': syn_counts,
+                'ack_packets': ack_counts,
+                'bytes_captured': self.bytes_captured,
+                'dropped_display_packets': self.dropped_display_packets,
             }
     
-    def get_recent_packets(self, max_count=50):
+    def get_recent_packets(self, max_count=None):
         """
         Son yakalanan paketleri döndürür.
         
@@ -281,12 +347,26 @@ class NetworkSniffer:
         """
         packets = []
         try:
-            while not self.packet_queue.empty() and len(packets) < max_count:
+            while not self.packet_queue.empty() and (max_count is None or len(packets) < max_count):
                 packets.append(self.packet_queue.get_nowait())
         except queue.Empty:
             pass
         
         return packets
+
+    def set_display_queue_limit(self, max_items):
+        """Set the bounded queue size used only for dashboard packet details."""
+        max_items = max(100, int(max_items))
+        dropped = 0
+        with self.packet_queue.mutex:
+            self.packet_queue.maxsize = max_items
+            while len(self.packet_queue.queue) > max_items:
+                self.packet_queue.queue.popleft()
+                dropped += 1
+            self.packet_queue.not_full.notify_all()
+        if dropped:
+            with self.lock:
+                self.dropped_display_packets += dropped
     
     def get_traffic_history(self):
         """
@@ -352,11 +432,25 @@ class NetworkSniffer:
                 wrpcap(filename, self._pcap_packets)
                 packet_count = len(self._pcap_packets)
                 self._pcap_packets.clear()
+                self._pcap_buffer_bytes = 0
+                self._pcap_dropped_since_export = 0
                 logger.info(f"PCAP kaydedildi: {filename} ({packet_count} paket)")
                 return filename
             except Exception as e:
                 logger.error(f"PCAP kaydetme hatası: {e}")
                 return None
+
+    def get_pcap_status(self):
+        """Return the bounded PCAP buffer state for the dashboard."""
+        with self._pcap_lock:
+            return {
+                'enabled': self._pcap_enabled,
+                'buffered_bytes': self._pcap_buffer_bytes,
+                'buffered_formatted': self._format_bytes(self._pcap_buffer_bytes),
+                'dropped_packets': self._pcap_dropped_packets,
+                'dropped_since_export': self._pcap_dropped_since_export,
+                'max_bytes': self._pcap_max_size,
+            }
     
     @staticmethod
     def _format_bytes(bytes_val):
@@ -376,12 +470,8 @@ class NetworkSniffer:
         """
         with self.lock:
             return {
-                'total_bytes': self.bytes_received + self.bytes_sent,
-                'bytes_received': self.bytes_received,
-                'bytes_sent': self.bytes_sent,
-                'total_formatted': self._format_bytes(self.bytes_received + self.bytes_sent),
-                'received_formatted': self._format_bytes(self.bytes_received),
-                'sent_formatted': self._format_bytes(self.bytes_sent),
+                'total_bytes': self.bytes_captured,
+                'captured_formatted': self._format_bytes(self.bytes_captured),
             }
 
 
@@ -416,7 +506,7 @@ if __name__ == "__main__":
             print(f"\n📊 İstatistikler (t={i+1}s):")
             print(f"   Toplam Paket: {stats['total_packets']}")
             print(f"   Protokoller: {stats['protocol_stats']}")
-            print(f"   Bandwidth: {bandwidth['total_formatted']}")
+            print(f"   Captured Data: {bandwidth['captured_formatted']}")
             
             # Top Talkers
             top = sniffer.get_top_talkers(5)
