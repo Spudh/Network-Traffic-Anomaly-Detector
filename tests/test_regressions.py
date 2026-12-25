@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from scapy.all import DNS, IP, UDP
@@ -303,6 +304,23 @@ class RegressionTests(unittest.TestCase):
         self.assertIn(session_id, [item['id'] for item in store.list_sessions()])
         self.assertTrue(any('Recent Packet Metadata' in item.value for item in app.markdown))
         store.delete_session(session_id)
+
+    def test_dashboard_migrates_legacy_detector_session_state(self):
+        dashboard_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'dashboard.py')
+        app = AppTest.from_file(dashboard_path).run()
+        app.session_state['detector'] = SimpleNamespace(
+            whitelist={'192.0.2.30'},
+            blacklist={'192.0.2.31'},
+        )
+        app.session_state['app_state_version'] = 0
+
+        app.run()
+
+        detector = app.session_state['detector']
+        self.assertFalse(app.exception)
+        self.assertTrue(hasattr(detector, 'get_whitelist'))
+        self.assertIn('192.0.2.30', detector.get_whitelist())
+        self.assertIn('192.0.2.31', detector.get_blacklist())
 
     def test_dashboard_start_stop_saves_the_capture_session(self):
         dashboard_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'dashboard.py')

@@ -328,6 +328,28 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # Session State initialization
+APP_STATE_VERSION = 1
+if st.session_state.get('app_state_version') != APP_STATE_VERSION:
+    old_sniffer = st.session_state.get('sniffer')
+    old_thread = st.session_state.get('sniff_thread')
+    old_detector = st.session_state.get('detector')
+    if old_sniffer and hasattr(old_sniffer, 'stop_sniffing'):
+        old_sniffer.stop_sniffing()
+    if old_thread and old_thread.is_alive():
+        old_thread.join(timeout=1.5)
+
+    new_detector = ThreatDetector(config)
+    if old_detector:
+        new_detector.whitelist.update(getattr(old_detector, 'whitelist', set()))
+        new_detector.blacklist.update(getattr(old_detector, 'blacklist', set()))
+    st.session_state.detector = new_detector
+    st.session_state.sniffer = NetworkSniffer(config)
+    st.session_state.is_running = False
+    st.session_state.sniff_thread = None
+    st.session_state.current_session_id = None
+    st.session_state.is_stopping = False
+    st.session_state.app_state_version = APP_STATE_VERSION
+
 if 'detector' not in st.session_state:
     st.session_state.detector = ThreatDetector(config)
 if 'sniffer' not in st.session_state:
